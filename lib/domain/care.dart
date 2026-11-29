@@ -123,8 +123,14 @@ double kpaToPsi(double kpa) => kpa / kpaPerPsi;
 /// Display a stored kPa value in the chosen unit.
 String fmtPressure(double? kpa, {required bool psi}) {
   if (kpa == null) return '—';
-  return psi ? kpaToPsi(kpa).toStringAsFixed(0) : kpa.toStringAsFixed(0);
+  if (!psi) return kpa.toStringAsFixed(0);
+  // psi to the nearest 0.1, without a trailing .0 (32, 32.5).
+  final v = (kpaToPsi(kpa) * 10).round() / 10;
+  return v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
 }
+
+/// A typed pressure: accepts a decimal point or comma ("32.5", "32,5").
+double? parsePressure(String text) => double.tryParse(text.trim().replaceAll(',', '.'));
 
 /// How far each tyre was below the recommended pressure, as a fraction
 /// (0.1 = 10% low). Null where either value is missing.

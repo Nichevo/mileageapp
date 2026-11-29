@@ -44,6 +44,10 @@ void main() {
   test('pressure conversions', () {
     expect(psiToKpa(32), closeTo(220.6, 0.1));
     expect(fmtPressure(220.6, psi: true), '32');
+    expect(fmtPressure(psiToKpa(32.5), psi: true), '32.5');
+    expect(fmtPressure(psiToKpa(36.25), psi: true), '36.3');
+    expect(parsePressure(' 32,5 '), 32.5);
+    expect(fmtPressure(psiToKpa(parsePressure('34.5')!), psi: false), '238');
     expect(underInflation(200, 220)!, closeTo(0.0909, 0.001));
   });
 }

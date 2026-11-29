@@ -176,7 +176,7 @@ class _TyreSetFormState extends State<TyreSetForm> {
   bool _initDone = false;
 
   double? _kpa(TextEditingController c) {
-    final v = double.tryParse(c.text.trim());
+    final v = parsePressure(c.text);
     return v == null ? null : (_psi ? psiToKpa(v) : v);
   }
 
@@ -215,9 +215,9 @@ class _TyreSetFormState extends State<TyreSetForm> {
           TextField(controller: _size, decoration: const InputDecoration(labelText: 'Size, e.g. 205/55R16', border: border)),
           const SizedBox(height: 12),
           Row(children: [
-            Expanded(child: TextField(controller: _front, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: 'Recommended front $unit', border: border))),
+            Expanded(child: TextField(controller: _front, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(labelText: 'Recommended front $unit', border: border))),
             const SizedBox(width: 12),
-            Expanded(child: TextField(controller: _rear, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: 'Recommended rear $unit', border: border))),
+            Expanded(child: TextField(controller: _rear, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(labelText: 'Recommended rear $unit', border: border))),
           ]),
           const SizedBox(height: 4),
           Text('The sticker is usually on the driver\'s door pillar or inside the fuel flap.', style: Theme.of(context).textTheme.bodySmall),
@@ -299,7 +299,7 @@ class _TyreCheckFormState extends State<TyreCheckForm> {
   }
 
   double? _kpa(TextEditingController c) {
-    final v = double.tryParse(c.text.trim());
+    final v = parsePressure(c.text);
     return v == null ? null : (_psi ? psiToKpa(v) : v);
   }
 
@@ -355,7 +355,7 @@ class _TyreCheckFormState extends State<TyreCheckForm> {
         Expanded(
           child: TextField(
             controller: _found[i],
-            keyboardType: TextInputType.number,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: InputDecoration(labelText: 'Found $unit', border: border, isDense: true),
           ),
         ),
@@ -364,7 +364,7 @@ class _TyreCheckFormState extends State<TyreCheckForm> {
           Expanded(
             child: TextField(
               controller: _left[i],
-              keyboardType: TextInputType.number,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(labelText: 'Left at', border: border, isDense: true),
             ),
           ),
