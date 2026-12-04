@@ -6,6 +6,14 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.os.SystemClock
+import android.text.format.DateFormat
+import android.view.View
 import android.widget.RemoteViews
 import org.json.JSONObject
 
@@ -70,6 +78,95 @@ object HomeWidgets {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+    /** The 4x2 normally: fuel gauge and range, economy, this year, next due. */
+    private fun dashboard(ctx: Context, s: JSONObject) = RemoteViews(ctx.packageName, R.layout.widget_dashboard).apply {
+        val frac = s.optString("rangeFrac").toFloatOrNull()
+        val fill = ctx.getColor(if (frac != null && frac < 0.15f) R.color.widget_amber else R.color.widget_accent)
+        setImageViewBitmap(R.id.widget_gauge, gauge(ctx, frac, fill, ctx.getColor(R.color.widget_track), ctx.getColor(R.color.widget_text), ctx.getColor(R.color.widget_subtext), "E", "F", null))
+        val lastFill = s.optString("lastFill")
+        if (s.has("rangeKm")) {
+            setTextViewText(R.id.widget_range, s.optString("rangeKm"))
+            setTextViewText(R.id.widget_range_note, if (lastFill.isEmpty()) "left" else "left · $lastFill")
+        } else {
+            setTextViewText(R.id.widget_range, if (lastFill.isEmpty()) "No fill-ups" else "Range ?")
+            setTextViewText(R.id.widget_range_note, if (lastFill.isEmpty()) "Tap Fill-up to start" else "Add tank size · $lastFill")
+        }
+        setTextViewText(R.id.widget_economy, s.optString("per100").ifEmpty { s.optString("economy").removeSuffix(" average").ifEmpty { "Not yet" } })
+        setTextViewText(R.id.widget_title, s.optString("yearTitle", "This year").uppercase())
+        setTextViewText(R.id.widget_detail, s.optString("year", "No fill-ups yet"))
+        setTextViewText(R.id.widget_next, s.optString("next", "Nothing due soon"))
+        setOnClickPendingIntent(R.id.widget_summary, openApp(ctx, "home", 14))
+        quickButtons(ctx)
+    }
+
+    /** The 4x2 while a trip records: speed, trip clock, distance, average, top speed, Stop. */
+    private fun dashboardLive(ctx: Context) = RemoteViews(ctx.packageName, R.layout.widget_dashboard_live).apply {
+        val p = TripRecorderService.prefs(ctx)
+        val now = System.currentTimeMillis()
+        val elapsed = (now - p.getLong("liveStartMs", now)).coerceAtLeast(0L)
+        val km = p.getFloat("liveKm", 0f)
+        val kmh = p.getFloat("liveKmh", 0f)
+        val max = p.getFloat("liveMaxKmh", 0f)
+        setChronometer(R.id.live_clock, SystemClock.elapsedRealtime() - elapsed, null, true)
+        setImageViewBitmap(R.id.widget_gauge, gauge(ctx, (kmh / 140f).coerceIn(0f, 1f), ctx.getColor(R.color.widget_amber), ctx.getColor(R.color.widget_live_tile), 0, ctx.getColor(R.color.widget_live_subtext), "0", "140", String.format("%.0f", kmh)))
+        setTextViewText(R.id.live_km, String.format("%.1f km", km))
+        setTextViewText(R.id.live_avg, if (elapsed >= 60_000L && km > 0f) String.format("%.0f km/h", km / (elapsed / 3_600_000.0)) else "–")
+        setTextViewText(R.id.live_max, if (max > 0f) String.format("%.0f km/h", max) else "–")
+        val vehicle = p.getString("activeVehicleName", null)
+        val disconnectAt = p.getLong("disconnectAt", 0L)
+        if (disconnectAt > 0L) {
+            val endsAt = DateFormat.getTimeFormat(ctx).format(java.util.Date(disconnectAt + TripAutoStop.graceMs(ctx)))
+            setTextViewText(R.id.live_status, "Car disconnected · trip ends $endsAt")
+            setViewVisibility(R.id.btn_keep, View.VISIBLE)
+            setTextViewText(R.id.btn_trip_text, "Stop now")
+            setOnClickPendingIntent(R.id.btn_keep, PendingIntent.getBroadcast(
+                ctx, 15, Intent(ctx, TripStopReceiver::class.java).setAction(TripStopReceiver.ACTION_KEEP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            ))
+        } else {
+            setTextViewText(R.id.live_status, if (vehicle.isNullOrEmpty()) "Recording a trip" else "Recording · $vehicle")
+            setViewVisibility(R.id.btn_keep, View.GONE)
+            setTextViewText(R.id.btn_trip_text, "Stop")
+        }
+        setOnClickPendingIntent(R.id.widget_summary, openApp(ctx, "home", 14))
+        setOnClickPendingIntent(R.id.btn_trip, tripToggle(ctx))
+    }
+
+    /**
+     * A half-circle gauge as a bitmap (RemoteViews can't draw). [frac] fills
+     * the arc from the left; with [centre] text it shows that instead of a needle.
+     */
+    private fun gauge(ctx: Context, frac: Float?, fill: Int, track: Int, needle: Int, label: Int, left: String, right: String, centre: String?): Bitmap {
+        val d = ctx.resources.displayMetrics.density.coerceAtMost(3f)
+        val w = 150 * d
+        val h = 92 * d
+        val bmp = Bitmap.createBitmap(w.toInt(), h.toInt(), Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val sw = 12 * d
+        val cx = w / 2
+        val cy = h - 16 * d
+        val r = minOf(w / 2 - sw / 2 - 2 * d, cy - sw / 2 - 2 * d)
+        val oval = RectF(cx - r, cy - r, cx + r, cy + r)
+        val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = sw; strokeCap = Paint.Cap.ROUND }
+        c.drawArc(oval, 180f, 180f, false, arc.apply { color = track })
+        if (frac != null && frac > 0f) c.drawArc(oval, 180f, 180f * frac.coerceIn(0f, 1f), false, arc.apply { color = fill })
+        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = label; textSize = 11 * d; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD }
+        c.drawText(left, cx - r, cy + 14 * d, text)
+        c.drawText(right, cx + r, cy + 14 * d, text)
+        if (centre != null) {
+            val big = Paint(text).apply { color = 0xFFFFFFFF.toInt(); textSize = 30 * d }
+            c.drawText(centre, cx, cy - 6 * d, big)
+            c.drawText("km/h", cx, cy + 12 * d, text)
+        } else if (frac != null) {
+            val a = Math.toRadians(180.0 + 180.0 * frac.coerceIn(0f, 1f))
+            val len = r - sw
+            val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = needle; strokeWidth = 4 * d; strokeCap = Paint.Cap.ROUND }
+            c.drawLine(cx, cy, cx + (len * Math.cos(a)).toFloat(), cy + (len * Math.sin(a)).toFloat(), line)
+            c.drawCircle(cx, cy, 6 * d, line)
+        }
+        return bmp
+    }
+
     fun render(ctx: Context, cls: Class<*>): RemoteViews {
         val s = snapshot(ctx)
         return when (cls) {
@@ -98,14 +195,8 @@ object HomeWidgets {
             QuickWidget::class.java -> RemoteViews(ctx.packageName, R.layout.widget_quick).apply {
                 quickButtons(ctx)
             }
-            DashboardWidget::class.java -> RemoteViews(ctx.packageName, R.layout.widget_dashboard).apply {
-                setTextViewText(R.id.widget_title, s.optString("yearTitle", "This year").uppercase())
-                setTextViewText(R.id.widget_detail, s.optString("year", "No fill-ups yet"))
-                setTextViewText(R.id.widget_economy, s.optString("fill", s.optString("economy", "")))
-                setTextViewText(R.id.widget_next, s.optString("next", "Nothing due soon"))
-                setOnClickPendingIntent(R.id.widget_summary, openApp(ctx, "home", 14))
-                quickButtons(ctx)
-            }
+            DashboardWidget::class.java ->
+                if (TripRecorderService.currentTripId(ctx) != null) dashboardLive(ctx) else dashboard(ctx, s)
             else -> RemoteViews(ctx.packageName, R.layout.widget_summary).apply {
                 setTextViewText(R.id.widget_title, s.optString("yearTitle", "This year"))
                 setTextViewText(R.id.widget_detail, s.optString("year", "No fill-ups yet"))

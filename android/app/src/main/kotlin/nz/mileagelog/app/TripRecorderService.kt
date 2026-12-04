@@ -125,6 +125,9 @@ class TripRecorderService : Service(), LocationListener {
     private var mode: Mode? = null
     private var last: Location? = null
     private var distanceM = 0.0
+    // Speeds for the 4x2 widget's live view, in km/h.
+    private var nowKmh = 0.0
+    private var maxKmh = 0.0
     private var stillSinceElapsed = 0L
     private var startedAtMs = 0L
     private var lastNotifyElapsed = 0L
@@ -269,10 +272,12 @@ class TripRecorderService : Service(), LocationListener {
         }
         writer = FileWriter(csv, true)
         distanceM = 0.0
+        nowKmh = 0.0
+        maxKmh = if (resuming) prefs(this).getFloat("liveMaxKmh", 0f).toDouble() else 0.0
         last = null
         stillSinceElapsed = 0L
         anchor = null
-        prefs(this).edit().putFloat("liveKm", 0f).putLong("liveStartMs", startedAtMs).commit()
+        prefs(this).edit().putFloat("liveKm", 0f).putLong("liveStartMs", startedAtMs).putFloat("liveKmh", 0f).putFloat("liveMaxKmh", maxKmh.toFloat()).commit()
         if (resuming && prefs(this).getLong("lastMoveAt", 0L) == 0L) prefs(this).edit().putLong("lastMoveAt", System.currentTimeMillis()).apply()
         TripAutoStop.schedule(this)
         handler.removeCallbacks(checkStop)
@@ -313,7 +318,7 @@ class TripRecorderService : Service(), LocationListener {
         }
         tripId = null
         chargedDuringTrip = false
-        prefs(this).edit().remove("currentTripId").remove("currentStartedBy").remove("currentCarAddress").remove("liveKm").remove("liveStartMs").apply()
+        prefs(this).edit().remove("currentTripId").remove("currentStartedBy").remove("currentCarAddress").remove("liveKm").remove("liveStartMs").remove("liveKmh").remove("liveMaxKmh").apply()
         HomeWidgets.updateTrip(this)
         if (!keepService) {
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -345,6 +350,9 @@ class TripRecorderService : Service(), LocationListener {
         val kmh = if (loc.hasSpeed()) loc.speed * 3.6 else 0.0
         if (prev != null && loc.accuracy <= 50 && kmh >= 3) distanceM += prev.distanceTo(loc)
         last = loc
+        nowKmh = kmh
+        // Only trust a top speed from a good fix, so one GPS jump doesn't set it.
+        if (loc.accuracy <= 25 && kmh > maxKmh && kmh < 250) maxKmh = kmh
 
         // Movement for the parked check: 100 m from where the car came to
         // rest, or clearly driving. GPS wander while parked doesn't count.
@@ -396,7 +404,8 @@ class TripRecorderService : Service(), LocationListener {
         lastNotifyElapsed = SystemClock.elapsedRealtime()
         if (tripId != null && isCharging()) chargedDuringTrip = true
         if (tripId != null) {
-            prefs(this).edit().putFloat("liveKm", (distanceM / 1000).toFloat()).apply()
+            prefs(this).edit().putFloat("liveKm", (distanceM / 1000).toFloat())
+                .putFloat("liveKmh", nowKmh.toFloat()).putFloat("liveMaxKmh", maxKmh.toFloat()).apply()
             HomeWidgets.updateTrip(this)
         }
         val mins = ((System.currentTimeMillis() - startedAtMs) / 60_000).coerceAtLeast(0)

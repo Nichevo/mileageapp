@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sample fuel gauge for the widget picker; the live widget draws its own. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="150dp" android:height="92dp" android:viewportWidth="150" android:viewportHeight="92">
+    <path android:pathData="M8,76 A67,67 0 0 1 142,76" android:strokeColor="@color/widget_track" android:strokeWidth="12" android:strokeLineCap="round" android:fillColor="#00000000"/>
+    <path android:pathData="M8,76 A67,67 0 0 1 95.7,12.3" android:strokeColor="@color/widget_accent" android:strokeWidth="12" android:strokeLineCap="round" android:fillColor="#00000000"/>
+    <path android:pathData="M75,76 L92,23.7" android:strokeColor="@color/widget_text" android:strokeWidth="4" android:strokeLineCap="round"/>
+    <path android:pathData="M69,76 a6,6 0 1 0 12,0 a6,6 0 1 0 -12,0z" android:fillColor="@color/widget_text"/>
+</vector>

@@ -78,11 +78,20 @@ object TripAutoStop {
     fun carDisconnected(ctx: Context, now: Long = System.currentTimeMillis()) {
         TripRecorderService.prefs(ctx).edit().putLong("disconnectAt", now).putBoolean("carConnected", false).commit()
         schedule(ctx, now)
+        HomeWidgets.updateTrip(ctx)
     }
 
     fun carConnected(ctx: Context) {
         TripRecorderService.prefs(ctx).edit().remove("disconnectAt").putBoolean("carConnected", true).commit()
         schedule(ctx)
+        HomeWidgets.updateTrip(ctx)
+    }
+
+    /** "Keep recording" on the widget: forget the disconnect, the parked check still applies. */
+    fun keepRecording(ctx: Context) {
+        TripRecorderService.prefs(ctx).edit().remove("disconnectAt").putLong("lastMoveAt", System.currentTimeMillis()).commit()
+        schedule(ctx)
+        HomeWidgets.updateTrip(ctx)
     }
 
     /** Clears per-trip state once a trip is over. */
@@ -122,8 +131,16 @@ object TripAutoStop {
 
 /** Alarm for [TripAutoStop]: asks the running recorder to check, or ends the saved trip itself. */
 class TripStopReceiver : BroadcastReceiver() {
+    companion object {
+        const val ACTION_KEEP = "nz.mileagelog.app.KEEP_RECORDING"
+    }
+
     override fun onReceive(ctx: Context, intent: Intent) {
         if (TripRecorderService.currentTripId(ctx) == null) return
+        if (intent.action == ACTION_KEEP) {
+            TripAutoStop.keepRecording(ctx)
+            return
+        }
         if (TripRecorderService.instance?.isRecording == true) {
             try {
                 TripRecorderService.send(ctx, TripRecorderService.ACTION_CHECK_STOP)

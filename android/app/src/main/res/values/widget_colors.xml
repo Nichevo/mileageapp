@@ -1,14 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="widget_bg">#FFF2F7F2</color>
-    <color name="widget_text">#FF17251B</color>
-    <color name="widget_subtext">#FF4A5B4E</color>
-    <color name="widget_accent">#FF1F6F3F</color>
+    <color name="widget_bg">#FFE8F1F3</color>
+    <color name="widget_text">#FF10242A</color>
+    <color name="widget_subtext">#FF44575C</color>
+    <color name="widget_accent">#FF0F5C6E</color>
     <color name="widget_on_accent">#FFFFFFFF</color>
     <string name="widget_fillup_desc">Log a fill-up in one tap, with your last fill and range</string>
     <string name="widget_trip_desc">Start or stop recording a trip</string>
     <string name="widget_summary_desc">This year\'s distance and spend, and what\'s due next</string>
-    <color name="widget_button">#ffdcefe0</color>
+    <color name="widget_button">#FFD3E5E9</color>
     <string name="widget_quick_desc">Log a fill-up or start a trip</string>
-    <string name="widget_dashboard_desc">This year, what\'s due next, and buttons for a fill-up or a trip</string>
+    <string name="widget_dashboard_desc">Fuel gauge, economy, this year and what\'s due, plus a live trip view while you drive</string>
+    <!-- Harbour teal with amber, and the dark look used while a trip records. -->
+    <color name="widget_track">#FFC7DDE2</color>
+    <color name="widget_amber">#FFF2A541</color>
+    <color name="widget_on_amber">#FF2B1A00</color>
+    <color name="widget_live_bg">#FF0B3440</color>
+    <color name="widget_live_text">#FFFFFFFF</color>
+    <color name="widget_live_subtext">#FFC5DCE1</color>
+    <color name="widget_live_tile">#26FFFFFF</color>
+    <color name="widget_divider">#2610242A</color>
+    <color name="widget_live_divider">#2EFFFFFF</color>
 </resources>

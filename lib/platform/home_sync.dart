@@ -157,6 +157,14 @@ class HomeSync {
         if (per100 != null) '${per100.toStringAsFixed(1)} ${energy.per100}',
         if (range != null) '~${fmtKm(range)} km left',
       ].join(' · ');
+      // For the gauge on the 4x2 widget.
+      snap['lastFill'] = 'filled ${DateFormat('d MMM').format(lastFill.at)}';
+      if (per100 != null) snap['per100'] = '${per100.toStringAsFixed(1)} ${energy.per100}';
+      final full = rangeLeftKm(tankSize: vehicle?.tankSize, recentPer100: per100, kmSinceFill: 0);
+      if (range != null && full != null && full > 0) {
+        snap['rangeKm'] = '~${fmtKm(range)} km';
+        snap['rangeFrac'] = (range / full).clamp(0.0, 1.0).toStringAsFixed(3);
+      }
     }
     final year = yearlyTotals(rows)[n.year];
     snap['yearTitle'] = '${n.year} so far';

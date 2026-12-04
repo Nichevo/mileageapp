@@ -32,7 +32,20 @@ class MileageApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const seed = Color(0xFF1F6F3F);
+    // Harbour teal, with amber for live trips and highlights (Jeff picked it, Dec 2026).
+    const teal = Color(0xFF0F5C6E);
+    const amber = Color(0xFFF2A541);
+    final light = ColorScheme.fromSeed(seedColor: teal).copyWith(
+      primary: teal,
+      onPrimary: Colors.white,
+      tertiary: const Color(0xFF8A5300),
+      tertiaryContainer: const Color(0xFFFFDDB0),
+      onTertiaryContainer: const Color(0xFF2B1A00),
+    );
+    final dark = ColorScheme.fromSeed(seedColor: teal, brightness: Brightness.dark).copyWith(
+      tertiary: amber,
+      onTertiary: const Color(0xFF2B1A00),
+    );
     return AppScope(
       repo: repo,
       settings: settings,
@@ -40,11 +53,11 @@ class MileageApp extends StatelessWidget {
         title: 'MileageLog',
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
-          colorScheme: ColorScheme.fromSeed(seedColor: seed),
+          colorScheme: light,
           useMaterial3: true,
         ),
         darkTheme: ThemeData(
-          colorScheme: ColorScheme.fromSeed(seedColor: seed, brightness: Brightness.dark),
+          colorScheme: dark,
           useMaterial3: true,
         ),
         // Keep every page clear of the phone's navigation bar. The strip
