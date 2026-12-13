@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'data/repository.dart';
@@ -8,6 +10,7 @@ import 'ui/insights_page.dart';
 import 'ui/more_page.dart';
 import 'ui/trips_page.dart';
 import 'trips/recorder.dart';
+import 'sync/lifedata_sync.dart';
 import 'trips/trip_lookups.dart';
 import 'platform/home_sync.dart';
 import 'ui/care_page.dart';
@@ -84,6 +87,7 @@ class Shell extends StatefulWidget {
 class _ShellState extends State<Shell> with WidgetsBindingObserver {
   int _index = 0;
   HomeSyncWatcher? _watcher;
+  StreamSubscription<void>? _lifeData;
 
   @override
   void initState() {
@@ -110,6 +114,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   @override
   void dispose() {
     _watcher?.stop();
+    _lifeData?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -143,6 +148,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   Future<void> _onOpen() async {
     if (!TripRecorder.supported || !mounted) return;
     final scope = AppScope.of(context);
+    _lifeData ??= LifeDataSync.watch(scope.repo, scope.settings);
     if (_watcher == null) {
       _watcher = HomeSyncWatcher(scope.repo, scope.settings)..start();
     } else {
@@ -153,7 +159,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       await _tellRecorderVehicle();
       await TripRecorder.syncCars(scope.settings);
       await TripRecorder.ingest(scope.repo, scope.settings.activeVehicleId!, settings: scope.settings);
-      lookUpRecentTrips(scope.repo, scope.settings);
+      // Trips go to LifeData once their road and weather lookups are in.
+      lookUpRecentTrips(scope.repo, scope.settings).whenComplete(() => LifeDataSync.schedule(scope.repo, scope.settings, delay: const Duration(seconds: 5)));
       if (await TripRecorder.consumeStartRequest()) {
         if (mounted) setState(() => _index = 2);
         if (await TripRecorder.currentTripId() == null) await TripRecorder.startManual();

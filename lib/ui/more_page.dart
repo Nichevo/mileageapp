@@ -25,6 +25,7 @@ import 'vehicle_page.dart';
 import 'costs_page.dart';
 import 'notes_page.dart';
 import 'tyres_page.dart';
+import 'lifedata_page.dart';
 
 class MorePage extends StatefulWidget {
   const MorePage({super.key});
@@ -236,6 +237,12 @@ class _MorePageState extends State<MorePage> {
             title: const Text('Google Sheets sync'),
             subtitle: Text(s.spreadsheetId == null ? 'Not set up' : (s.sheetsSyncEnabled ? 'On' : 'Off')),
             onTap: _sheetsSettings,
+          ),
+          ListTile(
+            leading: const Icon(Icons.share_location_outlined),
+            title: const Text('LifeData sync'),
+            subtitle: Text(s.dropboxRefreshToken == null ? 'Send trips to LifeData through Dropbox' : (s.lifeDataEnabled ? 'On, to Dropbox ${s.lifeDataFolder}' : 'Off')),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LifeDataPage())).then((_) => setState(() {})),
           ),
           StreamBuilder<int>(
             stream: scope.repo.watchPendingSyncCount(),

@@ -151,6 +151,61 @@ class Settings {
 
   Future<void> setLastBackupAt(DateTime d) => _p.setString('lastBackupAt', d.toIso8601String());
 
+  // ---- LifeData sync (trips to Dropbox) ----------------------------------
+
+  /// The user's own Dropbox app key. Not secret with PKCE sign-in, but kept
+  /// on the phone like the other keys rather than in the code.
+  String? get dropboxAppKey => _p.getString('ldAppKey');
+  Future<void> setDropboxAppKey(String? k) async =>
+      k == null || k.trim().isEmpty ? await _p.remove('ldAppKey') : await _p.setString('ldAppKey', k.trim());
+
+  String? get dropboxRefreshToken => _p.getString('ldRefresh');
+  String? get dropboxAccessToken => _p.getString('ldAccess');
+  DateTime? get dropboxAccessExpires => DateTime.tryParse(_p.getString('ldAccessExp') ?? '');
+  Future<void> setDropboxTokens({String? access, DateTime? expires, String? refresh}) async {
+    access == null ? await _p.remove('ldAccess') : await _p.setString('ldAccess', access);
+    expires == null ? await _p.remove('ldAccessExp') : await _p.setString('ldAccessExp', expires.toIso8601String());
+    refresh == null ? await _p.remove('ldRefresh') : await _p.setString('ldRefresh', refresh);
+  }
+
+  String? get dropboxAccount => _p.getString('ldAccount');
+  Future<void> setDropboxAccount(String? n) async => n == null ? await _p.remove('ldAccount') : await _p.setString('ldAccount', n);
+
+  /// PKCE verifier between opening the Dropbox page and pasting the code.
+  String? get dropboxVerifier => _p.getString('ldVerifier');
+  Future<void> setDropboxVerifier(String? v) async => v == null ? await _p.remove('ldVerifier') : await _p.setString('ldVerifier', v);
+
+  static const defaultLifeDataFolder = '/LifeData/MileageLog';
+  String get lifeDataFolder => _p.getString('ldFolder') ?? defaultLifeDataFolder;
+  Future<void> setLifeDataFolder(String f) => _p.setString('ldFolder', f);
+
+  bool get lifeDataEnabled => _p.getBool('ldEnabled') ?? false;
+  Future<void> setLifeDataEnabled(bool v) => _p.setBool('ldEnabled', v);
+
+  /// Send the GPS route of each trip, not just its ends and stops.
+  bool get lifeDataTrack => _p.getBool('ldTrack') ?? true;
+  Future<void> setLifeDataTrack(bool v) => _p.setBool('ldTrack', v);
+
+  /// What has been written to Dropbox (LifeDataState as JSON).
+  String? get lifeDataState => _p.getString('ldState');
+  Future<void> setLifeDataState(String? s) async => s == null ? await _p.remove('ldState') : await _p.setString('ldState', s);
+
+  /// Identifies this install in the files, in case two phones write.
+  String get lifeDataInstance {
+    final v = _p.getString('ldInstance');
+    if (v != null) return v;
+    final n = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+    _p.setString('ldInstance', n);
+    return n;
+  }
+
+  DateTime? get lifeDataLastSync => DateTime.tryParse(_p.getString('ldLast') ?? '');
+  String? get lifeDataLastError => _p.getString('ldError');
+  Future<void> setLifeDataResult({DateTime? at, String? error}) async {
+    if (at != null) await _p.setString('ldLast', at.toIso8601String());
+    error == null ? await _p.remove('ldError') : await _p.setString('ldError', error);
+  }
+
   /// Turns a pasted Google Sheets URL or bare ID into the ID.
   static String? spreadsheetIdFrom(String text) {
     final t = text.trim();

@@ -4,7 +4,7 @@ publish_to: 'none'
 
 # versionName+versionCode. CI overrides the build number with the run number
 # so every build installs over the previous one as an update.
-version: 0.26.0+1
+version: 0.27.0+1
 
 environment:
   sdk: ^3.9.2
@@ -30,6 +30,7 @@ dependencies:
   extension_google_sign_in_as_googleapis_auth: ^2.0.13
   http: ^1.4.0
   uuid: ^4.5.1
+  crypto: ^3.0.6
   geolocator: ^14.0.0
   package_info_plus: ^8.3.0
   flutter_localizations:
