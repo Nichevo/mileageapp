@@ -31,7 +31,8 @@ List<FillInput> fillInputs(List<EnergyEvent> events) => [
 
 /// The fuel you usually buy, from your recent fill-ups.
 String usualFuel(List<EnergyEvent> events) {
-  final recent = events.where((e) => e.kind == 'fuel' && e.fuelType != null).take(10).map((e) => mbieFuelFor(e.fuelType)).toList();
+  final fuel = events.where((e) => e.kind == 'fuel' && e.fuelType != null).toList()..sort((a, b) => b.at.compareTo(a.at));
+  final recent = fuel.take(10).map((e) => mbieFuelFor(e.fuelType)).toList();
   if (recent.isEmpty) return mbieRegular;
   final counts = <String, int>{};
   for (final f in recent) {

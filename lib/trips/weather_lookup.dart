@@ -89,13 +89,13 @@ class WeatherLookup {
 
   /// Looks up recent finished trips that don't have weather yet. Quiet:
   /// failures are left for next time (or the trip page).
-  static Future<void> analyseRecent(Repository repo, String vehicleId, {int max = 3}) async {
+  static Future<void> analyseRecent(Repository repo, {int max = 3}) async {
     if (_busy) return;
     _busy = true;
     try {
       final since = DateTime.now().subtract(const Duration(days: 14));
       final trips = (await repo.db.select(repo.db.trips).get())
-          .where((t) => t.vehicleId == vehicleId && t.status == 'done' && t.startAt.isAfter(since) && !done(t.statsJson))
+          .where((t) => t.status == 'done' && t.startAt.isAfter(since) && !done(t.statsJson))
           .toList()
         ..sort((a, b) => b.startAt.compareTo(a.startAt));
       for (final t in trips.take(max)) {

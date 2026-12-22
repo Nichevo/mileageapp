@@ -71,6 +71,8 @@ class HomeSync {
           if (d.kmLeft != null && d.kmLeft! > 0) 'about ${fmtKm(d.kmLeft!)} km to go',
         ].join(', '),
         dueOn: d.expectedAt!,
+        // Estimated from the odometer, so tie it to the job, not the day.
+        cycle: d.dueKm == null ? null : '${d.dueKm!.round()}km${d.dueAt == null ? '' : '-${DateFormat('yyyyMMdd').format(d.dueAt!)}'}',
         longLead: i.kind == 'wof' || i.kind == 'rego',
       ));
     }
@@ -83,6 +85,7 @@ class HomeSync {
           title: 'Road user charges due',
           body: 'Your RUC licence runs to ${fmtKm(rucKm)} km${odo == null ? '' : ', about ${fmtKm(rucKm - odo)} km to go'}.',
           dueOn: due,
+          cycle: 'ruc',
         ));
       }
     }
@@ -101,19 +104,21 @@ class HomeSync {
         id: 'tyres',
         title: 'Check tyre pressures',
         body: 'Last checked ${fmtDate(checks.first.at)}.',
-        dueOn: checks.first.at.add(const Duration(days: tyreCheckEveryDays)),
+        dueOn: DateTime(checks.first.at.year, checks.first.at.month, checks.first.at.day + tyreCheckEveryDays),
       ));
     }
     final lastFill = rows.isEmpty ? null : rows.reduce((a, b) => a.odometerKm >= b.odometerKm ? a : b);
-    final lastEvent = events.where((e) => e.kind == energy.eventKind).firstOrNull;
+    final lastEvent = events.where((e) => e.kind == energy.eventKind).lastOrNull; // events come oldest first
+    final level = levelAfterLastFill(rows, tankSize: vehicle?.tankSize, recentPer100: per100);
     if (settings.fuelReminders && !energy.isCharge && lastFill != null && lastEvent != null) {
-      final low = fuelLowOn(lastFill: lastFill, tankLitres: vehicle?.tankSize, per100: per100, kmPerDay: perDay);
+      final low = fuelLowOn(lastFill: lastFill, tankLitres: level, per100: per100, kmPerDay: perDay);
       if (low != null) {
         sources.add(ReminderSource(
           id: 'fuel-${lastEvent.id}',
           title: 'Fuel probably getting low',
           body: 'From your usual driving, about 80 km of range is left since filling up on ${fmtDate(lastFill.at)}.',
           dueOn: low,
+          cycle: 'low',
         ));
       }
     }
@@ -151,7 +156,7 @@ class HomeSync {
     // ---- widget text ----
     final snap = <String, String>{};
     if (lastFill != null && lastEvent != null) {
-      final range = rangeLeftKm(tankSize: vehicle?.tankSize, recentPer100: per100, kmSinceFill: odo == null ? 0 : odo - lastFill.odometerKm);
+      final range = rangeLeftKm(tankSize: level, recentPer100: per100, kmSinceFill: odo == null ? 0 : odo - lastFill.odometerKm);
       snap['fill'] = [
         'Last ${DateFormat('d MMM').format(lastFill.at)}',
         if (per100 != null) '${per100.toStringAsFixed(1)} ${energy.per100}',
@@ -173,7 +178,7 @@ class HomeSync {
     final upcoming = sources.where((s) => !s.id.startsWith('fuel-')).toList()..sort((a, b) => a.dueOn.compareTo(b.dueOn));
     if (upcoming.isNotEmpty) {
       final s = upcoming.first;
-      final days = DateTime(s.dueOn.year, s.dueOn.month, s.dueOn.day).difference(DateTime(n.year, n.month, n.day)).inDays;
+      final days = daysBetween(n, s.dueOn);
       final name = s.title.replaceAll(RegExp(r' due$'), '');
       snap['next'] = days < 0 ? '$name overdue' : (days == 0 ? '$name due today' : '$name in $days days');
     }

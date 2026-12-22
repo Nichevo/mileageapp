@@ -14,7 +14,11 @@ class ReminderSource {
   final DateTime dueOn;
   /// Give a month's notice as well (WOF, rego, insurance).
   final bool longLead;
-  const ReminderSource({required this.id, required this.title, required this.body, required this.dueOn, this.longLead = false});
+  /// What makes this due date a new one. Left out, it's the date itself. Give
+  /// it when [dueOn] is an estimate from driving, which moves a little every
+  /// day: the same service must not remind you again each time it does.
+  final String? cycle;
+  const ReminderSource({required this.id, required this.title, required this.body, required this.dueOn, this.longLead = false, this.cycle});
 }
 
 class PlannedReminder {
@@ -27,22 +31,25 @@ class PlannedReminder {
 
 DateTime _atHour(DateTime day, int hour, int minute) => DateTime(day.year, day.month, day.day, hour, minute);
 
+/// Calendar days later or earlier, unaffected by the clocks changing.
+DateTime _addDays(DateTime d, int days) => DateTime(d.year, d.month, d.day + days);
+
 /// Notification times for each source: 30 days before (long-lead items
 /// only), 7 days before and on the day, at [hour]:[minute]. Times already
 /// past are dropped, except that an item already due gets one "overdue"
 /// reminder at the next notification time. The key includes the due date,
-/// so a reminder fires again for the next due date after the job is done.
+/// (or the source's cycle), so a reminder fires again for the next due date after the job is done.
 List<PlannedReminder> planReminders(List<ReminderSource> sources, {required DateTime now, int hour = 9, int minute = 0}) {
   final out = <PlannedReminder>[];
   var next = _atHour(now, hour, minute);
-  if (!next.isAfter(now)) next = next.add(const Duration(days: 1));
+  if (!next.isAfter(now)) next = _atHour(_addDays(now, 1), hour, minute);
   for (final s in sources) {
     final due = DateTime(s.dueOn.year, s.dueOn.month, s.dueOn.day);
-    final tag = '${s.id}@${due.year}-${due.month}-${due.day}';
+    final tag = '${s.id}@${s.cycle ?? '${due.year}-${due.month}-${due.day}'}';
     final stages = <(String, int)>[if (s.longLead) ('d30', 30), ('d7', 7), ('d0', 0)];
     var any = false;
     for (final (name, days) in stages) {
-      final at = _atHour(due.subtract(Duration(days: days)), hour, minute);
+      final at = _atHour(_addDays(due, -days), hour, minute);
       if (at.isAfter(now)) {
         out.add(PlannedReminder('$tag:$name', at, s.title, s.body));
         any = true;
@@ -72,10 +79,10 @@ List<PlannedReminder> planTollReminders(
   final out = <PlannedReminder>[];
   for (final u in unpaid) {
     final by = tollPayBy(u.at);
-    if (!by.add(const Duration(days: 1)).isAfter(now)) continue;
+    if (!_addDays(by, 1).isAfter(now)) continue;
     var first = _atHour(u.at, hour, minute);
-    if (!first.isAfter(u.at)) first = first.add(const Duration(days: 1));
-    final last = _atHour(by.subtract(const Duration(days: 1)), hour, minute);
+    if (!first.isAfter(u.at)) first = _atHour(_addDays(u.at, 1), hour, minute);
+    final last = _atHour(_addDays(by, -1), hour, minute);
     final body = '${u.road}, ${_dayName(u.at)} ${u.at.day}/${u.at.month}. Pay by ${_dayName(by)} ${by.day}/${by.month}, or log it in the trip if it\'s paid.';
     for (final (name, at) in [('a', first), ('b', last)]) {
       if (at.isAfter(now)) out.add(PlannedReminder('toll-${u.tripId}:$name', at, 'Pay your toll', body));
@@ -93,7 +100,7 @@ List<PlannedReminder> planTollReminders(
 String _dayName(DateTime d) => const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][d.weekday - 1];
 
 /// The date the tank is expected to get down to [lowKm] of range, given
-/// typical daily driving. Null when tank size or economy isn't known.
+/// typical daily driving and the [tankLitres] in it after the last fill. Null when tank size or economy isn't known.
 DateTime? fuelLowOn({
   required FuelRow lastFill,
   required double? tankLitres,

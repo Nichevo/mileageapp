@@ -10,12 +10,15 @@ import 'dart:io';
 import 'package:drift/drift.dart';
 
 import '../data/database.dart';
+import '../data/repository.dart';
+import '../settings.dart';
 
 const backupFormatVersion = 1;
 
 /// [attachmentsDir], when given, adds the photo and PDF files themselves
-/// (base64), so a restore on a new phone brings them back.
-Future<String> exportBackupJson(AppDatabase db, {Directory? attachmentsDir}) async {
+/// (base64), so a restore on a new phone brings them back. [settings] adds
+/// your places, plates, reminder times and the like (never sign-ins or keys).
+Future<String> exportBackupJson(AppDatabase db, {Directory? attachmentsDir, Settings? settings}) async {
   Future<List<Map<String, dynamic>>> dump(TableInfo table) async {
     final rows = await db.select(table).get();
     return rows.map((r) => (r as DataClass).toJson()).toList();
@@ -41,6 +44,7 @@ Future<String> exportBackupJson(AppDatabase db, {Directory? attachmentsDir}) asy
     'attachments': await dump(db.attachments),
     'vehicle_values': await dump(db.vehicleValues),
     'car_notes': await dump(db.carNotes),
+    if (settings != null) 'settings': settings.toBackup(),
   };
   if (attachmentsDir != null) {
     final files = <String, String>{};
@@ -50,7 +54,17 @@ Future<String> exportBackupJson(AppDatabase db, {Directory? attachmentsDir}) asy
     }
     data['attachment_files'] = files;
   }
-  return const JsonEncoder.withIndent('  ').convert(data);
+  return jsonEncode(data);
+}
+
+/// Deletes all but the newest [keep] backup files left in [dir]; each has
+/// every photo in it, so they add up.
+Future<void> pruneBackups(Directory dir, {int keep = 2}) async {
+  final old = [await for (final f in dir.list()) if (f is File && RegExp(r'mileagelog-backup-.*\.json$').hasMatch(f.path)) f]
+    ..sort((a, b) => b.path.compareTo(a.path)); // named by date
+  for (final f in old.skip(keep)) {
+    await f.delete();
+  }
 }
 
 class RestoreSummary {
@@ -59,12 +73,16 @@ class RestoreSummary {
   String toString() => rows.entries.map((e) => '${e.value} ${e.key}').join(', ');
 }
 
-Future<RestoreSummary> restoreBackupJson(AppDatabase db, String json, {Directory? attachmentsDir}) async {
+Future<RestoreSummary> restoreBackupJson(AppDatabase db, String json, {Directory? attachmentsDir, Settings? settings}) async {
   final data = jsonDecode(json) as Map<String, dynamic>;
   if (data['app'] != 'MileageLog') {
     throw const FormatException('Not a MileageLog backup file');
   }
   final summary = RestoreSummary();
+  final repo = Repository(db);
+  final activeBefore = settings?.activeVehicleId;
+  // A new phone starts with an empty "My car", which the backup replaces.
+  final placeholder = activeBefore != null && await repo.isUnused(activeBefore) ? activeBefore : null;
 
   Future<void> load<T extends Table, D extends DataClass>(
     String key,
@@ -114,6 +132,19 @@ Future<RestoreSummary> restoreBackupJson(AppDatabase db, String json, {Directory
     }
     summary.rows['trip_points'] = n;
   });
+  if (settings != null) {
+    final saved = (data['settings'] as Map?)?.cast<String, Object?>() ?? const <String, Object?>{};
+    summary.rows['settings'] = await settings.fromBackup(saved);
+    final restored = {for (final v in (data['vehicles'] as List?) ?? const []) (v as Map)['id'] as String};
+    if (placeholder != null && restored.isNotEmpty && !restored.contains(placeholder)) {
+      final live = [for (final v in await repo.liveVehicles()) if (restored.contains(v.id)) v];
+      final to = live.where((v) => v.id == saved['activeVehicleId']).firstOrNull ?? live.where((v) => v.ownership == 'own').firstOrNull ?? live.firstOrNull;
+      if (to != null) {
+        await settings.setActiveVehicleId(to.id);
+        if ((await repo.vehicle(placeholder))?.name == 'My car') await repo.deleteVehicle(placeholder);
+      }
+    }
+  }
   final files = data['attachment_files'];
   if (attachmentsDir != null && files is Map) {
     await attachmentsDir.create(recursive: true);

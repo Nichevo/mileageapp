@@ -49,15 +49,17 @@ class _MorePageState extends State<MorePage> {
   Future<void> _backup() async {
     final scope = AppScope.of(context);
     try {
-      final json = await exportBackupJson(scope.repo.db, attachmentsDir: (await AttachmentStore.get()).dir);
+      final json = await exportBackupJson(scope.repo.db, attachmentsDir: (await AttachmentStore.get()).dir, settings: scope.settings);
       final dir = await getApplicationDocumentsDirectory();
       final stamp = DateTime.now().toIso8601String().replaceAll(':', '-').substring(0, 19);
       final file = File(p.join(dir.path, 'mileagelog-backup-$stamp.json'));
       await file.writeAsString(json);
+      await pruneBackups(dir);
+      final shared = await SharePlus.instance.share(ShareParams(files: [XFile(file.path, mimeType: 'application/json')], subject: 'MileageLog backup'));
+      // It only counts once it's somewhere other than this phone's app folder.
+      if (shared.status == ShareResultStatus.dismissed) return;
       await scope.settings.setLastBackupAt(DateTime.now());
-      if (!mounted) return;
-      setState(() {});
-      await SharePlus.instance.share(ShareParams(files: [XFile(file.path, mimeType: 'application/json')], subject: 'MileageLog backup'));
+      if (mounted) setState(() {});
     } catch (e) {
       _snack('Backup failed: $e');
     }
@@ -72,7 +74,7 @@ class _MorePageState extends State<MorePage> {
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('Restore backup?'),
-        content: const Text('Rows in the backup are merged into the app by their ID. Nothing is deleted.'),
+        content: const Text('What\'s in the backup is added to the app, and replaces the same records if they\'re already here. Settings you\'ve already made on this phone stay.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
           FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Restore')),
@@ -81,11 +83,13 @@ class _MorePageState extends State<MorePage> {
     );
     if (ok != true || !mounted) return;
     try {
-      final db = AppScope.of(context).repo.db;
-      final summary = await restoreBackupJson(db, utf8.decode(bytes), attachmentsDir: (await AttachmentStore.get()).dir);
-      _snack('Restored: $summary');
+      final scope = AppScope.of(context);
+      final messenger = ScaffoldMessenger.of(context); // this page is rebuilt if the vehicle changes
+      final summary = await restoreBackupJson(scope.repo.db, utf8.decode(bytes), attachmentsDir: (await AttachmentStore.get()).dir, settings: scope.settings);
+      messenger.showSnackBar(SnackBar(content: Text('Restored: $summary')));
+      if (mounted) setState(() {});
     } catch (e) {
-      _snack('Restore failed: $e');
+      if (mounted) _snack('Restore failed: $e');
     }
   }
 
@@ -108,7 +112,7 @@ class _MorePageState extends State<MorePage> {
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Sync new fill-ups'),
+                title: const Text('Sync new fill-ups by itself'),
                 value: enabled,
                 onChanged: (v) => setD(() => enabled = v),
               ),
@@ -235,7 +239,7 @@ class _MorePageState extends State<MorePage> {
           ListTile(
             leading: const Icon(Icons.table_chart_outlined),
             title: const Text('Google Sheets sync'),
-            subtitle: Text(s.spreadsheetId == null ? 'Not set up' : (s.sheetsSyncEnabled ? 'On' : 'Off')),
+            subtitle: Text(s.spreadsheetId == null ? 'Not set up' : (s.sheetsSyncEnabled ? 'New fill-ups are sent by themselves' : 'Only when you tap Sync now')),
             onTap: _sheetsSettings,
           ),
           ListTile(

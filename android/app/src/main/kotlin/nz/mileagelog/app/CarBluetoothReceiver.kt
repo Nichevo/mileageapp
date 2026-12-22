@@ -6,6 +6,8 @@ import android.app.Notification
 import android.app.PendingIntent
 import android.app.NotificationManager
 import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -36,6 +38,11 @@ class CarBluetoothReceiver : BroadcastReceiver() {
         val device: BluetoothDevice? = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
         val address = try { device?.address } catch (_: SecurityException) { null } ?: return
         if (!cars.contains(address.uppercase())) return
+        val connecting = intent.action == BluetoothDevice.ACTION_ACL_CONNECTED
+        CarConnections.set(ctx, address, connecting)
+        // A trip left over from before the phone restarted (or the app was
+        // stopped) must not swallow this drive.
+        if (connecting) TripAutoStop.finishAbandoned(ctx)
         // While one car's trip is recording, another car's Bluetooth (say,
         // the second car parked in the garage) doesn't touch it.
         val current = TripRecorderService.currentCar(ctx)
@@ -46,12 +53,23 @@ class CarBluetoothReceiver : BroadcastReceiver() {
                 if (TripRecorderService.currentTripId(ctx) != null) {
                     if (sameCar) {
                         TripAutoStop.carConnected(ctx)
-                        try { TripRecorderService.send(ctx, TripRecorderService.ACTION_CAR_CONNECTED) } catch (_: Exception) {}
+                        try {
+                            if (TripRecorderService.isLive()) {
+                                TripRecorderService.send(ctx, TripRecorderService.ACTION_CAR_CONNECTED)
+                            } else if (canStart(ctx)) {
+                                // The recorder was stopped a moment ago: carry on the same trip.
+                                TripRecorderService.start(
+                                    ctx, prefs.getString("currentStartedBy", null) ?: "bluetooth",
+                                    TripRecorderService.currentTripId(ctx), TripRecorderService.currentCar(ctx)
+                                )
+                            }
+                        } catch (_: Exception) {}
                     }
                     return
                 }
                 if (!autoStart) return
                 try {
+                    if (!canStart(ctx)) throw SecurityException("Location isn't allowed all the time")
                     TripRecorderService.start(ctx, "bluetooth", carAddress = address)
                 } catch (e: Exception) {
                     // Android can refuse to start location tracking from the
@@ -75,6 +93,16 @@ class CarBluetoothReceiver : BroadcastReceiver() {
         }
     }
 
+    /**
+     * Android shuts the app down if a background start turns out to lack
+     * location permission, so check first and show the prompt instead.
+     */
+    private fun canStart(ctx: Context): Boolean {
+        fun has(p: String) = ctx.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+        return has(Manifest.permission.ACCESS_FINE_LOCATION) &&
+            (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || has(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+    }
+
     private fun promptToStart(ctx: Context) {
         TripRecorderService.ensureChannel(ctx)
         val open = PendingIntent.getActivity(
@@ -91,5 +119,39 @@ class CarBluetoothReceiver : BroadcastReceiver() {
             .setContentIntent(open)
             .build()
         ctx.getSystemService(NotificationManager::class.java).notify(42, n)
+    }
+}
+
+/** Which linked cars' Bluetooth is connected now, whether or not a trip is on. */
+object CarConnections {
+    private const val KEY = "connectedCars"
+
+    private fun all(ctx: Context): Set<String> = TripRecorderService.prefs(ctx).getStringSet(KEY, emptySet()) ?: emptySet()
+
+    fun set(ctx: Context, address: String, connected: Boolean) {
+        val now = all(ctx).toMutableSet()
+        if (connected) now.add(address.uppercase()) else now.remove(address.uppercase())
+        TripRecorderService.prefs(ctx).edit().putStringSet(KEY, now).commit()
+    }
+
+    /** After a restart nothing is connected until it says so. */
+    fun clear(ctx: Context) {
+        TripRecorderService.prefs(ctx).edit().remove(KEY).commit()
+    }
+
+    /** Is [address] connected, or any linked car when it's null? */
+    @SuppressLint("MissingPermission") // refused: treated as not connected
+    fun isConnected(ctx: Context, address: String?): Boolean {
+        val cars = all(ctx)
+        if (if (address == null) cars.isEmpty() else address.uppercase() !in cars) return false
+        // A missed disconnect would keep a parked trip going, so check that
+        // something is really playing calls or music through Bluetooth.
+        return try {
+            val adapter = ctx.getSystemService(BluetoothManager::class.java)?.adapter
+            adapter != null && listOf(BluetoothProfile.HEADSET, BluetoothProfile.A2DP)
+                .any { adapter.getProfileConnectionState(it) == BluetoothProfile.STATE_CONNECTED }
+        } catch (_: Exception) {
+            false
+        }
     }
 }

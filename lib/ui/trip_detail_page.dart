@@ -102,7 +102,9 @@ class _TripDetailPageState extends State<TripDetailPage> {
     final samples = [
       for (final p in pts) GpsSample(p.at, p.lat, p.lon, speedMps: p.speedMps, accuracyM: p.accuracyM, altitudeM: p.altitudeM),
     ];
-    final events = await scope.repo.events(scope.settings.activeVehicleId!);
+    // The trip's own vehicle, which may not be the one selected.
+    final trip = await scope.repo.trip(widget.tripId);
+    final events = await scope.repo.events(trip?.vehicleId ?? scope.settings.activeVehicleId!);
     final tanks = tankStats(Repository.toFuelRows(events));
     final rolling = rollingPer100(tanks);
     final per100 = rolling.lastWhere((v) => v != null, orElse: () => null);
@@ -657,7 +659,7 @@ class _TripDetailPageState extends State<TripDetailPage> {
                     Wrap(spacing: 8, children: [
                       TextButton.icon(onPressed: () => openTollPayment(context), icon: const Icon(Icons.open_in_new, size: 18), label: const Text('Pay on NZTA')),
                       TextButton.icon(
-                        onPressed: () => editTollParking(context, kind: 'toll', tripId: trip.id, at: trip.startAt, place: tollNames),
+                        onPressed: () => editTollParking(context, kind: 'toll', tripId: trip.id, vehicleId: trip.vehicleId, at: trip.startAt, place: tollNames),
                         icon: const Icon(Icons.check, size: 18),
                         label: const Text('Log toll paid'),
                       ),
@@ -677,13 +679,13 @@ class _TripDetailPageState extends State<TripDetailPage> {
           if (items.length > 1) Text('Total ${fmtMoney(total)}', style: t.bodySmall),
           Wrap(spacing: 8, children: [
             TextButton.icon(
-              onPressed: () => editTollParking(context, kind: 'parking', tripId: trip.id, at: trip.endAt ?? trip.startAt),
+              onPressed: () => editTollParking(context, kind: 'parking', tripId: trip.id, vehicleId: trip.vehicleId, at: trip.endAt ?? trip.startAt),
               icon: const Icon(Icons.local_parking, size: 18),
               label: const Text('Add parking'),
             ),
             if (tolls.isEmpty || tollLogged)
               TextButton.icon(
-                onPressed: () => editTollParking(context, kind: 'toll', tripId: trip.id, at: trip.startAt, place: tollNames.isEmpty ? null : tollNames),
+                onPressed: () => editTollParking(context, kind: 'toll', tripId: trip.id, vehicleId: trip.vehicleId, at: trip.startAt, place: tollNames.isEmpty ? null : tollNames),
                 icon: const Icon(Icons.toll_outlined, size: 18),
                 label: const Text('Add toll'),
               ),

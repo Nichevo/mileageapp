@@ -152,7 +152,7 @@ class _TripSettingsPageState extends State<TripSettingsPage> with WidgetsBinding
               children: [
                 const Padding(
                   padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-                  child: Text('When the phone connects to the car\'s Bluetooth, a trip starts recording. It stops two minutes after the car disconnects, so a quick stop doesn\'t split the trip. Trips under 200 m are discarded.'),
+                  child: Text('When the phone connects to the car\'s Bluetooth, a trip starts recording. It stops a couple of minutes after the car disconnects (set below), so a quick stop doesn\'t split the trip. Trips under 200 m are discarded.'),
                 ),
                 _step(1, 'Location while using the app', 'Needed for any trip recording.', _location, () => _ask('location')),
                 _step(2, 'Notifications', 'Shows the recording notification with its Stop button.', _notifications, () => _ask('notifications')),

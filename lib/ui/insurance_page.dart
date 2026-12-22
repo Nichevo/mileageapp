@@ -6,6 +6,7 @@ import '../app.dart';
 import '../data/attachment_store.dart';
 import '../data/database.dart';
 import '../data/repository.dart';
+import '../domain/stats.dart' show daysBetween;
 import 'attachments.dart';
 import 'format.dart';
 
@@ -78,8 +79,7 @@ class InsurancePage extends StatelessWidget {
   Widget _currentCard(BuildContext context, InsurancePolicy p) {
     final t = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
-    final today = DateTime.now();
-    final days = p.renewAt?.difference(DateTime(today.year, today.month, today.day)).inDays;
+    final days = p.renewAt == null ? null : daysBetween(DateTime.now(), p.renewAt!);
     Widget row(String label, String value) => Padding(
           padding: const EdgeInsets.symmetric(vertical: 3),
           child: Row(children: [
@@ -205,6 +205,8 @@ class _PolicyFormState extends State<PolicyForm> {
   late DateTime _start = widget.policy?.startAt ?? widget.renewFrom?.renewAt ?? DateTime.now();
   late DateTime? _renew = widget.policy?.renewAt ?? DateTime(_start.year + 1, _start.month, _start.day);
 
+  late bool _renewPicked = widget.policy != null;
+
   double? _num(TextEditingController c) => double.tryParse(c.text.replaceAll(r'$', '').replaceAll(',', '').trim());
 
   Future<void> _save() async {
@@ -294,7 +296,12 @@ class _PolicyFormState extends State<PolicyForm> {
             trailing: const Icon(Icons.edit_calendar_outlined),
             onTap: () async {
               final d = await _pick(_start);
-              if (d != null) setState(() => _start = d);
+              if (d == null) return;
+              setState(() {
+                // The renewal date follows until you set it yourself.
+                if (!_renewPicked) _renew = DateTime(d.year + 1, d.month, d.day);
+                _start = d;
+              });
             },
           ),
           ListTile(
@@ -304,7 +311,11 @@ class _PolicyFormState extends State<PolicyForm> {
             trailing: const Icon(Icons.edit_calendar_outlined),
             onTap: () async {
               final d = await _pick(_renew ?? _start);
-              if (d != null) setState(() => _renew = d);
+              if (d == null) return;
+              setState(() {
+                _renew = d;
+                _renewPicked = true;
+              });
             },
           ),
           TextField(controller: _notes, maxLines: 2, decoration: const InputDecoration(labelText: 'Notes', border: border)),

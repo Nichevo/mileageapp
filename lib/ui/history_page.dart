@@ -90,6 +90,7 @@ class _HistoryPageState extends State<HistoryPage> {
         };
         final sorted = names == null ? events : ([...events]..sort((a, b) => b.at.compareTo(a.at)));
         final years = events.map((e) => e.at.year).toSet().toList()..sort((a, b) => b.compareTo(a));
+        if (_year != null && !years.contains(_year)) _year = null;
         final shown = _year == null ? sorted : sorted.where((e) => e.at.year == _year).toList();
         return Column(
           children: [

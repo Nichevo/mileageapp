@@ -39,8 +39,11 @@ object Reminders {
         val prefs = TripRecorderService.prefs(ctx)
         val list = JSONArray(json)
         val keys = (0 until list.length()).map { list.getJSONObject(it).getString("key") }.toSet()
-        // Forget fired keys that are no longer planned, so the set stays small.
-        val fired = (prefs.getStringSet(PREFS_FIRED, emptySet()) ?: emptySet()).filter { it in keys }.toSet()
+        // Forget fired keys whose item is no longer planned, so the set stays
+        // small. The other stages of a planned item are kept: they come and go
+        // from the list as dates pass, and must not show a second time.
+        val items = keys.map { it.substringBeforeLast(':') }.toSet()
+        val fired = (prefs.getStringSet(PREFS_FIRED, emptySet()) ?: emptySet()).filter { it.substringBeforeLast(':') in items }.toSet()
         prefs.edit().putString(PREFS_LIST, json).putStringSet(PREFS_FIRED, fired).apply()
         arm(ctx)
     }
@@ -112,11 +115,18 @@ class ReminderReceiver : BroadcastReceiver() {
     }
 }
 
-/** Alarms are cleared by a reboot or an app update; set them again. */
+/**
+ * Alarms are cleared by a reboot or an app update; set them again. A trip that
+ * was recording is over too: it's ended at its last fix so the next can start.
+ */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         when (intent.action) {
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                if (!TripRecorderService.isLive()) {
+                    if (intent.action == Intent.ACTION_BOOT_COMPLETED) CarConnections.clear(ctx)
+                    TripAutoStop.finishAbandoned(ctx, force = true)
+                }
                 Reminders.arm(ctx)
                 HomeWidgets.updateAll(ctx)
             }

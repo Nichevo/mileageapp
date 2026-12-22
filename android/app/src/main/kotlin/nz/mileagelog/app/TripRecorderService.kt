@@ -30,8 +30,9 @@ import java.util.UUID
  * database when the trip ends. Nothing here touches the database directly.
  *
  * Battery: GPS updates are adaptive. Every 2 s below ~20 km/h (to catch short
- * stops such as traffic lights), every 5 s or 25 m when moving faster, and
- * every 15 s after 3 minutes parked.
+ * stops such as traffic lights), every 5 s when moving faster, and every 15 s
+ * after 3 minutes parked. There is no minimum distance: with one, a car that
+ * brakes to a stop gets no further fixes and the stop is never seen.
  */
 class TripRecorderService : Service(), LocationListener {
 
@@ -97,6 +98,9 @@ class TripRecorderService : Service(), LocationListener {
         /** Car that started the trip in progress, or null for a manual trip. */
         fun currentCar(ctx: Context): String? = prefs(ctx).getString("currentCarAddress", null)
 
+        /** True while the service is alive and writing a trip. */
+        fun isLive(): Boolean = instance?.isRecording == true
+
         fun send(ctx: Context, action: String) {
             ctx.startService(Intent(ctx, TripRecorderService::class.java).setAction(action))
         }
@@ -114,8 +118,8 @@ class TripRecorderService : Service(), LocationListener {
         }
     }
 
-    private enum class Mode(val intervalMs: Long, val minDistanceM: Float) {
-        SLOW(2_000, 0f), FAST(5_000, 25f), PARKED(15_000, 0f)
+    private enum class Mode(val intervalMs: Long) {
+        SLOW(2_000), FAST(5_000), PARKED(15_000)
     }
 
     private lateinit var lm: LocationManager
@@ -246,38 +250,44 @@ class TripRecorderService : Service(), LocationListener {
         }
 
         tripId = id
+        val tripVehicle = vehicleFor(this, carAddress)
         // Mark the trip current before its files appear, so the app never
         // mistakes a just-started trip for an abandoned one.
         prefs(this).edit().putString("currentTripId", id).putString("currentStartedBy", startedBy).apply {
             if (carAddress != null) putString("currentCarAddress", carAddress) else remove("currentCarAddress")
+            if (tripVehicle != null) putString("currentVehicleId", tripVehicle) else remove("currentVehicleId")
         }.commit()
         val meta = File(tripsDir(this), "$id.meta.json")
         val csv = File(tripsDir(this), "$id.csv")
         val resuming = meta.exists()
         if (resuming) {
             // Resuming after a restart: carry on appending.
-            val j = JSONObject(meta.readText())
+            val j = TripAutoStop.readMeta(this, id)
             startedAtMs = j.optLong("startAt", System.currentTimeMillis())
         } else {
             TripAutoStop.clear(this)
-            // A trip started by the car's Bluetooth means the car is connected.
-            prefs(this).edit().putBoolean("carConnected", startedBy == "bluetooth").putLong("lastMoveAt", System.currentTimeMillis()).commit()
+            // While the car's Bluetooth is connected the parked rule is off, also
+            // for a trip started by hand after the car had already connected.
+            val connected = startedBy == "bluetooth" || CarConnections.isConnected(this, carAddress)
+            prefs(this).edit().putBoolean("carConnected", connected).putLong("lastMoveAt", System.currentTimeMillis()).commit()
             startedAtMs = System.currentTimeMillis()
             val m = JSONObject().put("id", id).put("startAt", startedAtMs).put("startedBy", startedBy)
             if (carAddress != null) m.put("carAddress", carAddress)
-            vehicleFor(this, carAddress)?.let { m.put("vehicleId", it) }
+            tripVehicle?.let { m.put("vehicleId", it) }
             batteryPct()?.let { m.put("batteryStart", it) }
             if (isCharging()) m.put("charging", true)
             meta.writeText(m.toString())
         }
         writer = FileWriter(csv, true)
-        distanceM = 0.0
+        // After a restart, carry on from the distance and position already saved.
+        val soFar = if (resuming) savedSoFar(csv) else Pair(0.0, null)
+        distanceM = soFar.first
         nowKmh = 0.0
         maxKmh = if (resuming) prefs(this).getFloat("liveMaxKmh", 0f).toDouble() else 0.0
-        last = null
+        last = soFar.second
         stillSinceElapsed = 0L
         anchor = null
-        prefs(this).edit().putFloat("liveKm", 0f).putLong("liveStartMs", startedAtMs).putFloat("liveKmh", 0f).putFloat("liveMaxKmh", maxKmh.toFloat()).commit()
+        prefs(this).edit().putFloat("liveKm", (distanceM / 1000).toFloat()).putLong("liveStartMs", startedAtMs).putFloat("liveKmh", 0f).putFloat("liveMaxKmh", maxKmh.toFloat()).commit()
         if (resuming && prefs(this).getLong("lastMoveAt", 0L) == 0L) prefs(this).edit().putLong("lastMoveAt", System.currentTimeMillis()).apply()
         TripAutoStop.schedule(this)
         handler.removeCallbacks(checkStop)
@@ -285,6 +295,29 @@ class TripRecorderService : Service(), LocationListener {
         setMode(Mode.SLOW)
         notifyNow(null)
         HomeWidgets.updateTrip(this)
+    }
+
+    /** Distance in metres and the last fix already saved in a trip's file. */
+    private fun savedSoFar(csv: File): Pair<Double, Location?> {
+        var metres = 0.0
+        var prev: Location? = null
+        try {
+            csv.forEachLine { line ->
+                val p = line.split(',')
+                val lat = p.getOrNull(1)?.toDoubleOrNull() ?: return@forEachLine
+                val lon = p.getOrNull(2)?.toDoubleOrNull() ?: return@forEachLine
+                val loc = Location(LocationManager.GPS_PROVIDER).apply {
+                    time = p[0].toLongOrNull() ?: 0L
+                    latitude = lat
+                    longitude = lon
+                    accuracy = p.getOrNull(4)?.toFloatOrNull() ?: 0f
+                }
+                val kmh = (p.getOrNull(3)?.toDoubleOrNull() ?: 0.0) * 3.6
+                prev?.let { if (loc.accuracy <= 50 && kmh >= 3) metres += it.distanceTo(loc) }
+                prev = loc
+            }
+        } catch (_: Exception) {}
+        return Pair(metres, prev)
     }
 
     /** Returns false when Android won't let the service go foreground. */
@@ -309,12 +342,12 @@ class TripRecorderService : Service(), LocationListener {
         writer = null
         tripId?.let { id ->
             val meta = File(tripsDir(this), "$id.meta.json")
-            val j = if (meta.exists()) JSONObject(meta.readText()) else JSONObject().put("id", id)
+            val j = TripAutoStop.readMeta(this, id)
             j.put("endAt", endAt ?: System.currentTimeMillis())
             j.put("endReason", reason)
             batteryPct()?.let { j.put("batteryEnd", it) }
             if (chargedDuringTrip || isCharging()) j.put("charging", true)
-            meta.writeText(j.toString())
+            try { meta.writeText(j.toString()) } catch (_: Exception) {}
         }
         tripId = null
         chargedDuringTrip = false
@@ -332,7 +365,7 @@ class TripRecorderService : Service(), LocationListener {
         mode = m
         try {
             lm.removeUpdates(this)
-            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, m.intervalMs, m.minDistanceM, this, Looper.getMainLooper())
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, m.intervalMs, 0f, this, Looper.getMainLooper())
         } catch (e: SecurityException) {
             notifyNow("Location permission is off, trip paused")
         }
@@ -343,8 +376,13 @@ class TripRecorderService : Service(), LocationListener {
         val speed = if (loc.hasSpeed()) loc.speed.toString() else ""
         val acc = if (loc.hasAccuracy()) loc.accuracy.toString() else ""
         val alt = if (loc.hasAltitude()) loc.altitude.toString() else ""
-        w.write("${loc.time},${loc.latitude},${loc.longitude},$speed,$acc,$alt\n")
-        w.flush()
+        try {
+            w.write("${loc.time},${loc.latitude},${loc.longitude},$speed,$acc,$alt\n")
+            w.flush()
+        } catch (_: java.io.IOException) {
+            notifyNow("Couldn't save the route. Is the phone's storage full?")
+            return
+        }
 
         val prev = last
         val kmh = if (loc.hasSpeed()) loc.speed * 3.6 else 0.0

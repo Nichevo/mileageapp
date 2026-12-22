@@ -11,6 +11,7 @@ import 'ui/more_page.dart';
 import 'ui/trips_page.dart';
 import 'trips/recorder.dart';
 import 'sync/lifedata_sync.dart';
+import 'sync/sheets_sync.dart';
 import 'trips/trip_lookups.dart';
 import 'platform/home_sync.dart';
 import 'ui/care_page.dart';
@@ -35,7 +36,7 @@ class MileageApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Harbour teal, with amber for live trips and highlights (Jeff picked it, Dec 2026).
+    // Harbour teal, with amber for live trips and highlights.
     const teal = Color(0xFF0F5C6E);
     const amber = Color(0xFFF2A541);
     final light = ColorScheme.fromSeed(seedColor: teal).copyWith(
@@ -85,9 +86,10 @@ class Shell extends StatefulWidget {
 }
 
 class _ShellState extends State<Shell> with WidgetsBindingObserver {
-  int _index = 0;
   HomeSyncWatcher? _watcher;
-  StreamSubscription<void>? _lifeData;
+  StreamSubscription<void>? _lifeData, _sheets;
+
+  void _go(int tab) => setState(() => AppScope.of(context).settings.tab = tab);
 
   @override
   void initState() {
@@ -115,6 +117,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   void dispose() {
     _watcher?.stop();
     _lifeData?.cancel();
+    _sheets?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -132,14 +135,14 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     nav.popUntil((r) => r.isFirst);
     switch (action) {
       case 'fillup':
-        setState(() => _index = 0);
+        _go(0);
         nav.push(MaterialPageRoute(builder: (_) => const FillUpForm()));
       case 'trips':
-        setState(() => _index = 2);
+        _go(2);
       case 'care':
         nav.push(MaterialPageRoute(builder: (_) => const CarCarePage()));
       default:
-        setState(() => _index = 0);
+        _go(0);
     }
   }
 
@@ -149,6 +152,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     if (!TripRecorder.supported || !mounted) return;
     final scope = AppScope.of(context);
     _lifeData ??= LifeDataSync.watch(scope.repo, scope.settings);
+    _sheets ??= SheetsSync.watch(scope.repo, scope.settings);
+    SheetsSync.schedule(scope.repo, scope.settings);
     if (_watcher == null) {
       _watcher = HomeSyncWatcher(scope.repo, scope.settings)..start();
     } else {
@@ -158,11 +163,11 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       await _handleLaunchAction();
       await _tellRecorderVehicle();
       await TripRecorder.syncCars(scope.settings);
-      await TripRecorder.ingest(scope.repo, scope.settings.activeVehicleId!, settings: scope.settings);
+      await TripRecorder.ingest(scope.repo, scope.settings.activeVehicleId!, settings: scope.settings, tidy: true);
       // Trips go to LifeData once their road and weather lookups are in.
       lookUpRecentTrips(scope.repo, scope.settings).whenComplete(() => LifeDataSync.schedule(scope.repo, scope.settings, delay: const Duration(seconds: 5)));
       if (await TripRecorder.consumeStartRequest()) {
-        if (mounted) setState(() => _index = 2);
+        if (mounted) _go(2);
         if (await TripRecorder.currentTripId() == null) await TripRecorder.startManual();
       }
     } catch (_) {
@@ -172,12 +177,13 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final index = AppScope.of(context).settings.tab;
     final pages = const [HomePage(), HistoryPage(), TripsPage(), InsightsPage(), MorePage()];
     return Scaffold(
-      body: IndexedStack(index: _index, children: pages),
+      body: IndexedStack(index: index, children: pages),
       bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: (i) => setState(() => _index = i),
+        selectedIndex: index,
+        onDestinationSelected: (i) => _go(i),
         destinations: const [
           NavigationDestination(icon: Icon(Icons.speed_outlined), selectedIcon: Icon(Icons.speed), label: 'Home'),
           NavigationDestination(icon: Icon(Icons.history), label: 'History'),

@@ -10,9 +10,8 @@ Future<void> main() async {
   final db = AppDatabase();
   final repo = Repository(db);
   final settings = await Settings.load();
-  final vehicle = await repo.ensureVehicle();
-  if (settings.activeVehicleId == null) {
-    await settings.setActiveVehicleId(vehicle.id);
-  }
+  // The saved choice can be missing after a phone reset or restore.
+  final vehicle = await repo.startVehicle(settings.activeVehicleId);
+  if (settings.activeVehicleId != vehicle.id) await settings.setActiveVehicleId(vehicle.id);
   runApp(MileageApp(repo: repo, settings: settings));
 }

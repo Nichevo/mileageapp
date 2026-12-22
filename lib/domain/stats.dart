@@ -19,6 +19,11 @@ class FuelRow {
   });
 }
 
+/// Whole calendar days from [from] to [to]. Counting hours instead comes up a
+/// day short when the clocks go forward in between.
+int daysBetween(DateTime from, DateTime to) =>
+    DateTime.utc(to.year, to.month, to.day).difference(DateTime.utc(from.year, from.month, from.day)).inDays;
+
 /// Per-tank figures derived from consecutive fills.
 class TankStat {
   final FuelRow fill;
@@ -159,6 +164,23 @@ double? rangeLeftKm({
   return left < 0 ? 0 : left;
 }
 
+/// Litres (or kWh) in the tank just after the latest fill. A full fill makes
+/// it full; after partial ones it's worked out from the last full fill, what
+/// was driven at [recentPer100] since and what was put in. Falls back to a
+/// full tank when no full fill is recorded.
+double? levelAfterLastFill(List<FuelRow> rows, {required double? tankSize, required double? recentPer100}) {
+  if (tankSize == null || recentPer100 == null || recentPer100 <= 0 || rows.isEmpty) return tankSize;
+  final sorted = [...rows]..sort((a, b) => a.odometerKm.compareTo(b.odometerKm));
+  final full = sorted.lastIndexWhere((r) => r.isFull);
+  if (full < 0) return tankSize;
+  var level = tankSize;
+  for (var i = full + 1; i < sorted.length; i++) {
+    final used = (sorted[i].odometerKm - sorted[i - 1].odometerKm) * recentPer100 / 100;
+    level = ((level - used).clamp(0, tankSize) + sorted[i].quantity).clamp(0, tankSize).toDouble();
+  }
+  return level;
+}
+
 /// Chart granularity on the Insights page.
 enum Period { week, month, year }
 
@@ -206,7 +228,7 @@ List<PeriodTotals> periodTotals(List<FuelRow> rows, Period p, {DateTime? from}) 
     if (km < 0) continue;
     final startDay = DateTime(a.at.year, a.at.month, a.at.day);
     final endDay = DateTime(b.at.year, b.at.month, b.at.day);
-    final days = endDay.difference(startDay).inDays;
+    final days = daysBetween(startDay, endDay);
     if (days <= 0) {
       final t = bucket(endDay);
       t.km += km;

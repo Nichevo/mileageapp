@@ -1,12 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 12+: cloud backup and device-to-device transfer rules. -->
+<!-- Android 12+: cloud backup and phone-to-phone transfer rules. The database
+     lives in app_flutter, which is under the "root" domain, not "database".
+     Google stops backing up an app once it has more than 25 MB, so photos
+     and documents are left out of the cloud copy. A
+     phone-to-phone transfer has no such limit and takes everything. -->
 <data-extraction-rules>
     <cloud-backup>
+        <include domain="root" path="app_flutter/mileagelog.sqlite"/>
+        <include domain="root" path="app_flutter/mileagelog.sqlite-wal"/>
+        <include domain="root" path="app_flutter/mileagelog.sqlite-shm"/>
+        <include domain="root" path="app_flutter/mileagelog.sqlite-journal"/>
         <include domain="database" path="."/>
         <include domain="sharedpref" path="."/>
         <include domain="file" path="."/>
+        <exclude domain="file" path="attachments"/>
     </cloud-backup>
     <device-transfer>
+        <include domain="root" path="app_flutter/mileagelog.sqlite"/>
+        <include domain="root" path="app_flutter/mileagelog.sqlite-wal"/>
+        <include domain="root" path="app_flutter/mileagelog.sqlite-shm"/>
+        <include domain="root" path="app_flutter/mileagelog.sqlite-journal"/>
         <include domain="database" path="."/>
         <include domain="sharedpref" path="."/>
         <include domain="file" path="."/>

@@ -11,11 +11,11 @@ class Settings {
   final SharedPreferences _p;
   Settings._(this._p);
 
-  /// Version of the light-phase counting that every trip has been recounted with.
   /// The trip whose parking spot was hidden from Home.
   String? get parkedHidden => _p.getString('parkedHidden');
   Future<void> setParkedHidden(String id) => _p.setString('parkedHidden', id);
 
+  /// Version of the light-phase counting that every trip has been recounted with.
   int get lightCountVersion => _p.getInt('lightCountVersion') ?? 1;
   Future<void> setLightCountVersion(int v) => _p.setInt('lightCountVersion', v);
 
@@ -35,6 +35,49 @@ class Settings {
   /// fill-ups and trips still go to the active vehicle. Not saved: the app
   /// opens on one vehicle.
   final ValueNotifier<bool> viewAll = ValueNotifier(false);
+
+  /// The bottom menu tab showing. Kept here because switching vehicle builds
+  /// the pages again. Not saved: the app opens on Home.
+  int tab = 0;
+
+  // ---- backup ------------------------------------------------------------
+
+  /// Settings that go in a backup file. Sign-ins, API keys and what has been
+  /// synced stay out: they belong to this phone.
+  static const _backedUp = {
+    'activeVehicleId', 'spreadsheetId', 'sheetsSyncEnabled', 'pressurePsi', 'remindersEnabled', 'reminderHour', 'reminderMinute',
+    'fuelReminders', 'tollReminders', 'roadLookup', 'weatherLookup', 'places', 'dismissedPlaces', 'dismissedMerges', 'vehicleCars',
+    'homeRateCents', 'useGps', 'lastStation', 'lastFuelType', //
+  };
+  static bool _inBackup(String key) => _backedUp.contains(key) || key.startsWith('ruc_') || key.startsWith('plate_');
+
+  Map<String, Object?> toBackup() => {for (final k in _p.getKeys()) if (_inBackup(k)) k: _p.get(k)};
+
+  /// Brings back settings this phone doesn't have yet. Anything already set
+  /// here wins. Returns how many were restored.
+  Future<int> fromBackup(Map<String, Object?> saved) async {
+    var n = 0;
+    for (final MapEntry(:key, :value) in saved.entries) {
+      if (!_inBackup(key) || key == 'activeVehicleId' || _p.containsKey(key)) continue;
+      switch (value) {
+        case final bool v:
+          await _p.setBool(key, v);
+        case final String v:
+          await _p.setString(key, v);
+        // JSON writes 30.0 as 30, so go by the setting, not the number.
+        case final num v when key == 'homeRateCents' || key.startsWith('ruc_'):
+          await _p.setDouble(key, v.toDouble());
+        case final num v:
+          await _p.setInt(key, v.toInt());
+        case final List v:
+          await _p.setStringList(key, v.cast<String>());
+        default:
+          continue;
+      }
+      n++;
+    }
+    return n;
+  }
 
   String? get spreadsheetId => _p.getString('spreadsheetId');
   Future<void> setSpreadsheetId(String? id) async =>

@@ -94,6 +94,37 @@ object TripAutoStop {
         HomeWidgets.updateTrip(ctx)
     }
 
+    /** Without a recorder running, a trip this long since its last fix is over. */
+    private const val STALE_MS = 10 * 60_000L
+
+    /**
+     * Ends a trip left behind when Android stopped the recorder and never
+     * started it again (the phone restarted, or the app was updated or closed
+     * by the system). Until it ends, no new trip can start. Does nothing while
+     * the recorder is running, or for a few minutes in case Android restarts it.
+     */
+    fun finishAbandoned(ctx: Context, force: Boolean = false, now: Long = System.currentTimeMillis()) {
+        val id = TripRecorderService.currentTripId(ctx) ?: return
+        if (TripRecorderService.isLive()) return
+        val due = dueEnd(ctx, now)
+        if (due != null) {
+            finishSaved(ctx, due.first, due.second)
+            return
+        }
+        val seen = lastPointAt(ctx, id) ?: TripRecorderService.prefs(ctx).getLong("liveStartMs", 0L)
+        if (force || now - seen > STALE_MS) finishSaved(ctx, null, "interrupted")
+    }
+
+    /** A trip's details file; rebuilt from what's known if it can't be read. */
+    fun readMeta(ctx: Context, id: String): JSONObject {
+        val f = File(TripRecorderService.tripsDir(ctx), "$id.meta.json")
+        try {
+            if (f.exists()) return JSONObject(f.readText())
+        } catch (_: Exception) {}
+        val started = TripRecorderService.prefs(ctx).getLong("liveStartMs", 0L).takeIf { it > 0 } ?: System.currentTimeMillis()
+        return JSONObject().put("id", id).put("startAt", started)
+    }
+
     /** Clears per-trip state once a trip is over. */
     fun clear(ctx: Context) {
         TripRecorderService.prefs(ctx).edit().remove("disconnectAt").remove("carConnected").remove("lastMoveAt").commit()
@@ -117,12 +148,13 @@ object TripAutoStop {
         val id = TripRecorderService.currentTripId(ctx) ?: return
         val meta = File(TripRecorderService.tripsDir(ctx), "$id.meta.json")
         try {
-            val j = if (meta.exists()) JSONObject(meta.readText()) else JSONObject().put("id", id).put("startAt", p.getLong("liveStartMs", System.currentTimeMillis()))
+            val j = readMeta(ctx, id)
             j.put("endAt", endAt ?: lastPointAt(ctx, id) ?: System.currentTimeMillis())
             j.put("endReason", reason)
             meta.writeText(j.toString())
         } catch (_: Exception) {}
-        p.edit().remove("currentTripId").remove("currentStartedBy").remove("currentCarAddress").remove("liveKm").remove("liveStartMs").commit()
+        p.edit().remove("currentTripId").remove("currentStartedBy").remove("currentCarAddress").remove("liveKm").remove("liveStartMs")
+            .remove("liveKmh").remove("liveMaxKmh").commit()
         clear(ctx)
         try { ctx.getSystemService(NotificationManager::class.java).cancel(TripRecorderService.NOTIFICATION_ID) } catch (_: Exception) {}
         HomeWidgets.updateTrip(ctx)
@@ -141,7 +173,7 @@ class TripStopReceiver : BroadcastReceiver() {
             TripAutoStop.keepRecording(ctx)
             return
         }
-        if (TripRecorderService.instance?.isRecording == true) {
+        if (TripRecorderService.isLive()) {
             try {
                 TripRecorderService.send(ctx, TripRecorderService.ACTION_CHECK_STOP)
                 return

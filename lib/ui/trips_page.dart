@@ -29,8 +29,11 @@ class TripsPage extends StatefulWidget {
 }
 
 class _TripsPageState extends State<TripsPage> {
-  String? _currentId;
-  List<GpsSample> _live = const [];
+  final _trip = LiveTrip();
+  String? get _currentId => _trip.id;
+  List<GpsSample> get _live => _trip.samples;
+  bool _polling = false;
+  bool _opened = false;
   Timer? _timer;
   bool _busy = false;
   ({String? address, String? name, bool autoStart, int graceMin, int parkedMin})? _car;
@@ -79,23 +82,29 @@ class _TripsPageState extends State<TripsPage> {
   }
 
   Future<void> _refresh() async {
-    if (!mounted || !TripRecorder.supported) return;
-    final scope = AppScope.of(context);
-    final id = await TripRecorder.currentTripId();
-    final live = id == null ? const <GpsSample>[] : await TripRecorder.liveSamples(id);
-    // When a recording has just ended (here or from the notification),
-    // save it into the database.
-    if (id != _currentId || id == null) {
-      await TripRecorder.ingest(scope.repo, scope.settings.activeVehicleId!, settings: scope.settings);
-      lookUpRecentTrips(scope.repo, scope.settings);
+    if (!mounted || !TripRecorder.supported || _polling) return;
+    _polling = true;
+    try {
+      final scope = AppScope.of(context);
+      final before = _currentId;
+      var changed = await _trip.poll();
+      // When a recording has just ended (here or from the notification),
+      // save it into the database. Cheap when there's nothing on disk.
+      if (_currentId != before || _currentId == null) {
+        final saved = await TripRecorder.ingest(scope.repo, scope.settings.activeVehicleId!, settings: scope.settings);
+        // Opening the app looks trips up too; here it's only for new ones.
+        if (saved > 0) lookUpRecentTrips(scope.repo, scope.settings);
+      }
+      if (_car == null || _currentId != before) {
+        _car = await TripRecorder.car();
+        changed = true;
+      }
+      if (mounted && (changed || _currentId != null || !_opened)) setState(() => _opened = true);
+    } catch (_) {
+      // Try again in three seconds.
+    } finally {
+      _polling = false;
     }
-    final car = _car == null || id != _currentId ? await TripRecorder.car() : _car;
-    if (!mounted) return;
-    setState(() {
-      _currentId = id;
-      _live = live;
-      _car = car;
-    });
   }
 
   Future<void> _start() async {

@@ -5,6 +5,7 @@ import '../app.dart';
 import '../data/database.dart';
 import '../data/repository.dart';
 import '../domain/care.dart';
+import '../domain/stats.dart' show daysBetween;
 import 'format.dart';
 import 'service_page.dart' show drivingNow;
 
@@ -38,7 +39,7 @@ class _TyresPageState extends State<TyresPage> {
           builder: (context, snap) {
             final checks = snap.data ?? const <TyreCheck>[];
             final last = checks.firstOrNull;
-            final daysSince = last == null ? null : DateTime.now().difference(last.at).inDays;
+            final daysSince = last == null ? null : daysBetween(last.at, DateTime.now());
             return Scaffold(
               appBar: AppBar(
                 title: const Text('Tyres'),
@@ -80,7 +81,7 @@ class _TyresPageState extends State<TyresPage> {
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       child: Text(
-                        'Last checked ${daysSince == 0 ? 'today' : '$daysSince days ago'}'
+                        'Last checked ${daysSince == 0 ? 'today' : daysSince == 1 ? 'yesterday' : '$daysSince days ago'}'
                         '${daysSince != null && daysSince > tyreCheckEveryDays ? '. A monthly check is recommended.' : ''}',
                         style: t.bodyMedium?.copyWith(color: daysSince != null && daysSince > tyreCheckEveryDays ? Colors.orange.shade800 : null),
                       ),
@@ -314,7 +315,8 @@ class _TyreCheckFormState extends State<TyreCheckForm> {
     await scope.repo.upsertTyreCheck(TyreChecksCompanion.insert(
       id: widget.check?.id ?? newId(),
       vehicleId: scope.settings.activeVehicleId!,
-      tyreSetId: Value(widget.tyreSet?.id),
+      // An old check stays with the tyres that were on at the time.
+      tyreSetId: Value(widget.check == null ? widget.tyreSet?.id : widget.check!.tyreSetId),
       at: _at,
       odometerKm: Value(double.tryParse(_odo.text.replaceAll(',', ''))),
       foundFlKpa: Value(f[0]),

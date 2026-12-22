@@ -68,11 +68,15 @@ class LifeDataState {
 
 class LifeDataResult {
   int sent = 0, deleted = 0, unchanged = 0;
+  /// Trips sent before that aren't on this phone, but too many at once to
+  /// believe they were deleted.
+  int held = 0;
   @override
   String toString() => [
         if (sent > 0) '$sent trip${sent == 1 ? '' : 's'} sent',
         if (deleted > 0) '$deleted removed',
         if (sent == 0 && deleted == 0) 'Up to date',
+        if (held > 0) '$held trips sent before aren\'t on this phone, so they were left in Dropbox',
       ].join(', ');
 }
 
@@ -152,7 +156,14 @@ class LifeDataSync {
 
     // Trips sent before that are gone: deleted, or merged into another.
     final ids = {for (final t in trips) t.id};
-    for (final id in [...state.trips.keys.where((id) => !ids.contains(id))]) {
+    final missing = [...state.trips.keys.where((id) => !ids.contains(id))];
+    // Most of them gone at once means a new or reset phone whose trips haven't
+    // been restored yet, not a clear-out: LifeData keeps its copies.
+    if (missing.length > 5 && missing.length * 2 > state.trips.length) {
+      result.held = missing.length;
+      missing.clear();
+    }
+    for (final id in missing) {
       final gone = state.trips[id]!;
       final stone = Tombstone(id, at, mergedInto: mergedInto(gone, trips));
       await target.write(tombstonePath(id), const JsonEncoder.withIndent(' ').convert(stone.toJson()));

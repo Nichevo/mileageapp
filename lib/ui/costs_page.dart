@@ -165,8 +165,11 @@ class _CostsPageState extends State<CostsPage> {
     final total = byCat.values.fold(0.0, (a, b) => a + b);
     final dep = byCat[CostCategory.depreciation] ?? 0;
     final km = periods.fold(0.0, (a, p) => a + p.km);
-    final firstWithData = periods.firstWhere((p) => p.total != 0, orElse: () => periods.first).start;
-    final years = (now.difference(firstWithData).inDays / 365.25).clamp(1 / 12, 1000.0);
+    // The time covered: from the first cost ever, or the start of the range
+    // when there are costs from before it.
+    final firstEver = monthly.firstWhere((p) => p.total != 0, orElse: () => monthly.first).start;
+    final since = firstEver.isBefore(periods.first.start) ? periods.first.start : firstEver;
+    final years = (daysBetween(since, now) / 365.25).clamp(1 / 12, 1000.0);
     final unit = _period == Period.year ? 'year' : 'month';
     final labels = [for (final p in periods) _label(p.start)];
     final tips = [for (final p in periods) _tip(p.start)];
@@ -295,10 +298,10 @@ class _CostsPageState extends State<CostsPage> {
     final headline = ch == null
         ? 'Not enough history to compare yet: this needs costs from more than a year ago.'
         : ch > 0.05
-            ? 'Yes: the last 12 months cost ${fmtMoney0(tr.recentTotal)}, up ${(ch * 100).round()}% on the 12 before (${fmtMoney0(tr.beforeTotal)}).'
+            ? 'Yes: the last 12 full months cost ${fmtMoney0(tr.recentTotal)}, up ${(ch * 100).round()}% on the 12 before (${fmtMoney0(tr.beforeTotal)}).'
             : ch < -0.05
-                ? 'No: the last 12 months cost ${fmtMoney0(tr.recentTotal)}, down ${(-ch * 100).round()}% on the 12 before (${fmtMoney0(tr.beforeTotal)}).'
-                : 'About the same: ${fmtMoney0(tr.recentTotal)} in the last 12 months, ${fmtMoney0(tr.beforeTotal)} in the 12 before.';
+                ? 'No: the last 12 full months cost ${fmtMoney0(tr.recentTotal)}, down ${(-ch * 100).round()}% on the 12 before (${fmtMoney0(tr.beforeTotal)}).'
+                : 'About the same: ${fmtMoney0(tr.recentTotal)} in the last 12 full months, ${fmtMoney0(tr.beforeTotal)} in the 12 before.';
     final cats = [
       for (final c in CostCategory.values)
         if ((tr.recent[c] ?? 0) != 0 || (tr.before[c] ?? 0) != 0) c,
@@ -353,7 +356,9 @@ class _CostsPageState extends State<CostsPage> {
           final total = ps.fold(0.0, (a, p) => a + p.total);
           final dep = ps.fold(0.0, (a, p) => a + (p.cost[CostCategory.depreciation] ?? 0));
           final km = ps.fold(0.0, (a, p) => a + p.km);
-          final first = ps.where((p) => p.total != 0).firstOrNull?.start;
+          // From the first cost ever, or the start of the range if later.
+          final ever = c.periods(Period.month, now: now).where((p) => p.total != 0).firstOrNull?.start;
+          final first = ever != null && ps.isNotEmpty && ever.isBefore(ps.first.start) ? ps.first.start : ever;
           final end = c.curve.sold?.at ?? c.vehicle.archivedAt ?? now;
           final years = first == null ? 1.0 : (end.difference(first).inDays / 365.25).clamp(1 / 12, 1000.0);
           return (c: c, total: total, dep: dep, km: km, years: years);

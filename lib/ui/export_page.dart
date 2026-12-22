@@ -111,11 +111,18 @@ Future<List<ExportFile>> buildExport(Repository repo, Set<ExportSet> sets, {Stri
   return out;
 }
 
+/// A file's bytes. CSVs start with a byte order mark, or Excel reads macrons
+/// and arrows as gibberish.
+Uint8List exportBytes(ExportFile f) => Uint8List.fromList([
+      if (f.name.endsWith('.csv')) ...[0xEF, 0xBB, 0xBF],
+      ...utf8.encode(f.text),
+    ]);
+
 /// Zip of several files, for saving in one go.
 Uint8List zipFiles(List<ExportFile> files) {
   final a = Archive();
   for (final f in files) {
-    final bytes = utf8.encode(f.text);
+    final bytes = exportBytes(f);
     a.addFile(ArchiveFile(f.name, bytes.length, bytes));
   }
   return Uint8List.fromList(ZipEncoder().encode(a));
@@ -138,7 +145,7 @@ Future<List<File>> _writeTemp(List<ExportFile> files) async {
   if (await dir.exists()) await dir.delete(recursive: true);
   await dir.create(recursive: true);
   return [
-    for (final f in files) await File(p.join(dir.path, f.name)).writeAsString(f.text),
+    for (final f in files) await File(p.join(dir.path, f.name)).writeAsBytes(exportBytes(f)),
   ];
 }
 
@@ -242,7 +249,7 @@ class _ExportPageState extends State<ExportPage> {
     final stamp = DateFormat('yyyy-MM-dd').format(DateTime.now());
     final single = files.length == 1;
     final name = single ? files.first.name : 'mileagelog-export_$stamp.zip';
-    final bytes = single ? Uint8List.fromList(utf8.encode(files.first.text)) : zipFiles(files);
+    final bytes = single ? exportBytes(files.first) : zipFiles(files);
     try {
       final path = await saveExport(name, bytes);
       if (path != null) _snack(single ? 'Saved $name' : 'Saved ${files.length} files in $name');

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
 import 'package:intl/intl.dart';
 
 import '../data/database.dart';
@@ -99,13 +100,6 @@ class TripRecorder {
     }
   }
 
-  /// Samples recorded so far for a trip that is still in progress.
-  static Future<List<GpsSample>> liveSamples(String tripId) async {
-    final f = File('${await tripsDir()}/$tripId.csv');
-    if (!await f.exists()) return const [];
-    return GpsSample.parseAll(await f.readAsString());
-  }
-
   static String defaultName(DateTime start) => 'Trip ${DateFormat('EEE d MMM, HH:mm').format(start)}';
 
   /// Brings recordings on disk into the database. Finished ones are saved
@@ -114,98 +108,197 @@ class TripRecorder {
   /// Returns the number of trips finished by this call.
   /// A trip started by a vehicle's Bluetooth goes to that vehicle; while one
   /// is recording, the app switches to that vehicle.
-  static Future<int> ingest(Repository repo, String vehicleId, {Settings? settings}) async {
-    if (!supported) return 0;
-    final dir = Directory(await tripsDir());
-    if (!await dir.exists()) return 0;
-    final current = await currentTripId();
+  /// With [tidy], recordings the app still shows as going but that left
+  /// nothing on disk are removed.
+  static Future<int> ingest(Repository repo, String vehicleId, {Settings? settings, bool tidy = false}) {
+    if (!supported) return Future.value(0);
+    // Two at once would each save the same trip, so join one that's running.
+    return _ingesting ??= () async {
+      return ingestFrom(Directory(await tripsDir()), repo, vehicleId, settings: settings, tidy: tidy, current: currentTripId);
+    }()
+        .whenComplete(() => _ingesting = null);
+  }
+
+  static Future<int>? _ingesting;
+
+  /// The work of [ingest], for recordings in [dir].
+  static Future<int> ingestFrom(
+    Directory dir,
+    Repository repo,
+    String vehicleId, {
+    Settings? settings,
+    bool tidy = false,
+    required Future<String?> Function() current,
+  }) async {
     var finished = 0;
-    await for (final f in dir.list()) {
-      if (f is! File || !f.path.endsWith('.meta.json')) continue;
-      final meta = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
-      final id = meta['id'] as String;
-      final csv = File(f.path.replaceFirst('.meta.json', '.csv'));
-      final all = await csv.exists() ? GpsSample.parseAll(await csv.readAsString()) : <GpsSample>[];
-      final startAt = DateTime.fromMillisecondsSinceEpoch((meta['startAt'] as num).toInt());
-      final startedBy = meta['startedBy'] as String? ?? 'manual';
-      final existing = await repo.trip(id);
-      final ended = meta['endAt'] != null || id != current;
-      // A trip that ended by itself (Bluetooth or parked) ends when the car
-      // last moved; points recorded while it sat parked are dropped.
-      final samples = trimToEnd(all, meta['endAt'] == null ? null : DateTime.fromMillisecondsSinceEpoch((meta['endAt'] as num).toInt()));
-      final carVehicle = settings?.vehicleForCar(meta['carAddress'] as String?);
-      // Recorded at the start (since v0.18); only trusted if it still exists.
-      final metaVehicle = meta['vehicleId'] is String && await repo.vehicle(meta['vehicleId'] as String) != null ? meta['vehicleId'] as String : null;
-      final tripVehicle = chooseTripVehicle(saved: existing?.vehicleId, atStart: metaVehicle, byCar: carVehicle, selected: vehicleId);
-
-      if (!ended) {
-        if (carVehicle != null && carVehicle == tripVehicle && carVehicle != settings!.activeVehicleId) await settings.setActiveVehicleId(carVehicle);
-        if (existing == null) {
-          await repo.upsertTrip(TripsCompanion.insert(
-            id: id,
-            vehicleId: tripVehicle,
-            name: defaultName(startAt),
-            startAt: startAt,
-            status: const Value('recording'),
-            startedBy: Value(startedBy),
-          ));
+    final failed = <String>{};
+    if (await dir.exists()) {
+      final metas = [await for (final f in dir.list()) if (f is File && f.path.endsWith('.meta.json')) f];
+      for (final f in metas) {
+        try {
+          if (await _ingestOne(f, repo, vehicleId, settings, current)) finished++;
+        } catch (_) {
+          // One bad recording mustn't hold up the others. Its files stay.
+          failed.add(_idOf(f));
         }
-        continue;
       }
-
-      final endAt = meta['endAt'] != null
-          ? DateTime.fromMillisecondsSinceEpoch((meta['endAt'] as num).toInt())
-          : (samples.isNotEmpty ? samples.last.at : startAt);
-      final stats = computeTripStats(samples);
-      // A Bluetooth connection without real driving (e.g. sitting in the
-      // car on the phone) shouldn't leave an empty trip behind.
-      final tooSmall = samples.length < 2 || (startedBy == 'bluetooth' && stats.distanceKm < 0.2);
-      if (tooSmall) {
-        if (existing != null) await repo.deleteTrip(id);
-      } else {
-        await repo.saveRecordedTrip(
-          TripsCompanion.insert(
-            id: id,
-            vehicleId: tripVehicle,
-            name: existing?.name ?? defaultName(startAt),
-            startAt: startAt,
-            endAt: Value(endAt),
-            gpsDistanceKm: Value(stats.distanceKm),
-            status: const Value('done'),
-            notes: Value(existing?.notes),
-            startedBy: Value(startedBy),
-            statsJson: Value(jsonEncode({...stats.toJson(), ...?batteryJson(meta)})),
-          ),
-          [
-            for (final s in samples)
-              TripPointsCompanion.insert(
-                tripId: id,
-                at: s.at,
-                lat: s.lat,
-                lon: s.lon,
-                speedMps: Value(s.speedMps),
-                accuracyM: Value(s.accuracyM),
-                altitudeM: Value(s.altitudeM),
-              ),
-          ],
-          [
-            for (final st in stats.stops)
-              TripStopsCompanion.insert(
-                id: newId(),
-                tripId: id,
-                arriveAt: st.arrive,
-                departAt: Value(st.depart),
-                lat: Value(st.lat),
-                lon: Value(st.lon),
-              ),
-          ],
-        );
-        finished++;
+    }
+    if (tidy) {
+      final live = await current();
+      for (final t in await repo.recordingTrips()) {
+        if (t.id == live || failed.contains(t.id) || await File('${dir.path}/${t.id}.meta.json').exists()) continue;
+        await repo.deleteTrip(t.id);
       }
-      await f.delete();
-      if (await csv.exists()) await csv.delete();
     }
     return finished;
+  }
+
+  static String _idOf(File meta) => meta.uri.pathSegments.last.replaceFirst('.meta.json', '');
+
+  static Future<Map<String, dynamic>?> _readMeta(File f) async {
+    try {
+      return jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+    } on FormatException {
+      return null; // cut short, e.g. the phone died while writing it
+    }
+  }
+
+  /// Saves one recording. True when it's a finished trip that was kept.
+  static Future<bool> _ingestOne(File f, Repository repo, String vehicleId, Settings? settings, Future<String?> Function() current) async {
+    final id = _idOf(f);
+    var meta = await _readMeta(f);
+    var live = false;
+    if (meta?['endAt'] == null) {
+      live = await current() == id;
+      if (!live && await f.exists()) meta = await _readMeta(f); // it may have ended since
+    }
+    if (meta == null && live) return false;
+    final csv = File(f.path.replaceFirst('.meta.json', '.csv'));
+    final all = await csv.exists() ? GpsSample.parseAll(await csv.readAsString()) : <GpsSample>[];
+    // The points are the trip, so a damaged summary doesn't lose it.
+    meta ??= {if (all.isNotEmpty) 'startAt': all.first.at.millisecondsSinceEpoch};
+    if (meta['startAt'] == null) {
+      await f.delete();
+      if (await csv.exists()) await csv.delete();
+      return false;
+    }
+    final startAt = DateTime.fromMillisecondsSinceEpoch((meta['startAt'] as num).toInt());
+    final startedBy = meta['startedBy'] as String? ?? 'manual';
+    final existing = await repo.trip(id);
+    final ended = meta['endAt'] != null || !live;
+    // A trip that ended by itself (Bluetooth or parked) ends when the car
+    // last moved; points recorded while it sat parked are dropped.
+    final samples = trimToEnd(all, meta['endAt'] == null ? null : DateTime.fromMillisecondsSinceEpoch((meta['endAt'] as num).toInt()));
+    final carVehicle = settings?.vehicleForCar(meta['carAddress'] as String?);
+    // Recorded at the start (since v0.18); only trusted if it still exists.
+    final metaVehicle = meta['vehicleId'] is String && await repo.vehicle(meta['vehicleId'] as String) != null ? meta['vehicleId'] as String : null;
+    final tripVehicle = chooseTripVehicle(saved: existing?.vehicleId, atStart: metaVehicle, byCar: carVehicle, selected: vehicleId);
+
+    if (!ended) {
+      if (existing == null) {
+        // Once, as it starts: switching vehicle during a trip is up to you.
+        if (carVehicle != null && carVehicle == tripVehicle && carVehicle != settings!.activeVehicleId) await settings.setActiveVehicleId(carVehicle);
+        await repo.upsertTrip(TripsCompanion.insert(
+          id: id,
+          vehicleId: tripVehicle,
+          name: defaultName(startAt),
+          startAt: startAt,
+          status: const Value('recording'),
+          startedBy: Value(startedBy),
+        ));
+      }
+      return false;
+    }
+
+    final endAt = meta['endAt'] != null
+        ? DateTime.fromMillisecondsSinceEpoch((meta['endAt'] as num).toInt())
+        : (samples.isNotEmpty ? samples.last.at : startAt);
+    final stats = computeTripStats(samples);
+    // A Bluetooth connection without real driving (e.g. sitting in the
+    // car on the phone) shouldn't leave an empty trip behind.
+    final tooSmall = samples.length < 2 || (startedBy == 'bluetooth' && stats.distanceKm < 0.2);
+    if (tooSmall) {
+      if (existing != null) await repo.deleteTrip(id);
+    } else {
+      await repo.saveRecordedTrip(
+        TripsCompanion.insert(
+          id: id,
+          vehicleId: tripVehicle,
+          name: existing?.name ?? defaultName(startAt),
+          startAt: startAt,
+          endAt: Value(endAt),
+          gpsDistanceKm: Value(stats.distanceKm),
+          status: const Value('done'),
+          notes: Value(existing?.notes),
+          startedBy: Value(startedBy),
+          statsJson: Value(jsonEncode({...stats.toJson(), ...?batteryJson(meta)})),
+        ),
+        [
+          for (final s in samples)
+            TripPointsCompanion.insert(
+              tripId: id,
+              at: s.at,
+              lat: s.lat,
+              lon: s.lon,
+              speedMps: Value(s.speedMps),
+              accuracyM: Value(s.accuracyM),
+              altitudeM: Value(s.altitudeM),
+            ),
+        ],
+        [
+          for (final st in stats.stops)
+            TripStopsCompanion.insert(
+              id: newId(),
+              tripId: id,
+              arriveAt: st.arrive,
+              departAt: Value(st.depart),
+              lat: Value(st.lat),
+              lon: Value(st.lon),
+            ),
+        ],
+      );
+    }
+    await f.delete();
+    if (await csv.exists()) await csv.delete();
+    return !tooSmall;
+  }
+}
+
+/// Follows the points of the trip being recorded, reading only what was
+/// added since last time.
+class LiveTrip {
+  String? id;
+  List<GpsSample> samples = const [];
+  int _read = 0;
+
+  /// Catches up. True when anything changed. Does nothing while the app is
+  /// in the background, where nobody is looking.
+  Future<bool> poll() async {
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (!TripRecorder.supported || (state != null && state != AppLifecycleState.resumed)) return false;
+    final now = await TripRecorder.currentTripId();
+    return follow(now, now == null ? null : File('${await TripRecorder.tripsDir()}/$now.csv'));
+  }
+
+  Future<bool> follow(String? now, File? csv) async {
+    var changed = false;
+    if (now != id) {
+      id = now;
+      samples = const [];
+      _read = 0;
+      changed = true;
+    }
+    if (now == null || csv == null || !await csv.exists()) return changed;
+    final length = await csv.length();
+    if (length <= _read) return changed;
+    final bytes = <int>[await for (final b in csv.openRead(_read, length)) ...b];
+    final end = bytes.lastIndexOf(10) + 1; // the last line may be half written
+    if (end == 0 || id != now) return changed;
+    _read += end;
+    final more = GpsSample.parseAll(utf8.decode(bytes.sublist(0, end), allowMalformed: true));
+    if (more.isEmpty) return changed;
+    samples = [...samples, ...more];
+    return true;
   }
 }
 

@@ -196,7 +196,7 @@ class AttachmentViewer extends StatelessWidget {
         ),
       ),
       body: isImage(a)
-          ? InteractiveViewer(maxScale: 6, child: Center(child: Image.file(store.file(a))))
+          ? InteractiveViewer(maxScale: 6, child: Center(child: Image.file(store.file(a), errorBuilder: (_, _, _) => const Padding(padding: EdgeInsets.all(24), child: Text('This photo isn\'t on this phone. Restoring a MileageLog backup brings it back.', textAlign: TextAlign.center)))))
           : Center(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 const Icon(Icons.picture_as_pdf_outlined, size: 72),

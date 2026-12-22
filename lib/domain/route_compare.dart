@@ -269,18 +269,42 @@ List<Stretch> findStretches(Track t, Iterable<Track> others, {int max = 2, doubl
   return picked;
 }
 
+/// The point of a track furthest from where it started, and how far that is.
+(TrackPoint, double) _farthest(Track t) {
+  var best = t.pts.first;
+  var bestKm = 0.0;
+  for (final p in t.pts) {
+    final d = haversineKm(t.pts.first.lat, t.pts.first.lon, p.lat, p.lon);
+    if (d > bestKm) {
+      bestKm = d;
+      best = p;
+    }
+  }
+  return (best, bestKm);
+}
+
 /// Trips that start and finish where [t] does (within [radiusKm]), compared
-/// end to end whatever way they went. Null when there are none.
+/// end to end whatever way they went. A round trip (out from home and back)
+/// only counts with others that went to about the same place. Null when
+/// there are none.
 Stretch? sameJourney(Track t, Iterable<Track> others, {double radiusKm = 0.3}) {
   if (t.pts.length < 2) return null;
   final a = t.pts.first, b = t.pts.last;
   bool near(TrackPoint p, TrackPoint q) => haversineKm(p.lat, p.lon, q.lat, q.lon) <= radiusKm;
   // A short hop that starts and ends at the same place isn't a journey to compare.
   if (t.km < minStretchKm) return null;
+  final (far, farKm) = _farthest(t);
+  final round = haversineKm(a.lat, a.lon, b.lat, b.lon) < math.min(1.0, farKm / 2);
+  bool sameOuting(Track o) {
+    if (math.min(o.km, t.km) < 0.6 * math.max(o.km, t.km)) return false;
+    final (p, _) = _farthest(o);
+    return haversineKm(p.lat, p.lon, far.lat, far.lon) <= math.max(0.5, farKm * 0.1);
+  }
+
   final runs = <StretchRun>[StretchRun(t, 0, t.km)];
   for (final o in others) {
     if (o.id == t.id || o.pts.length < 2) continue;
-    if (near(o.pts.first, a) && near(o.pts.last, b)) runs.add(StretchRun(o, 0, o.km));
+    if (near(o.pts.first, a) && near(o.pts.last, b) && (!round || sameOuting(o))) runs.add(StretchRun(o, 0, o.km));
   }
   if (runs.length < 2) return null;
   runs.sort((x, y) => x.track.start.compareTo(y.track.start));

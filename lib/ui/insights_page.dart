@@ -56,12 +56,13 @@ class _InsightsPageState extends State<InsightsPage> {
         builder: (context, vs) {
           final kind = vs.data?.where((v) => v.id == vid).firstOrNull?.kind ?? 'petrol';
           final kinds = viewAll ? {for (final v in vs.data ?? const <Vehicle>[]) v.kind} : {kind};
-          final energy = _energyKind == 'charge'
+          // The switch only shows (and only counts) with both fuels.
+          final both = kinds.any(usesFuel) && kinds.any(usesCharging);
+          final energy = both && _energyKind == 'charge'
               ? Energy.charge
-              : _energyKind == 'fuel'
+              : both && _energyKind == 'fuel'
               ? Energy.fuel
               : Energy.primaryFor(kind);
-          final both = kinds.any(usesFuel) && kinds.any(usesCharging);
           return StreamBuilder<List<EnergyEvent>>(
             key: ValueKey(viewAll ? null : vid),
             stream: scope.repo.watchEvents(viewAll ? null : vid, kind: null),
@@ -493,7 +494,7 @@ class _InsightsPageState extends State<InsightsPage> {
     final sorted = [...rows]..sort((a, b) => a.odometerKm.compareTo(b.odometerKm));
     final sums = <int, List<double>>{};
     for (var i = 1; i < sorted.length; i++) {
-      final days = sorted[i].at.difference(sorted[i - 1].at).inDays;
+      final days = daysBetween(sorted[i - 1].at, sorted[i].at);
       if (days <= 0) continue;
       final km = sorted[i].odometerKm - sorted[i - 1].odometerKm;
       sums.putIfAbsent(sorted[i].at.month, () => []).add(km / days);

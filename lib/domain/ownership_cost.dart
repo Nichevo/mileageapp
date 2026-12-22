@@ -164,7 +164,7 @@ List<CostPeriod> mergeCostPeriods(List<List<CostPeriod>> lists) {
   return m.values.toList()..sort((a, b) => a.start.compareTo(b.start));
 }
 
-/// Last 12 months against the 12 before, per category and in total.
+/// The last 12 full months against the 12 before, per category and in total.
 class CostTrend {
   final Map<CostCategory, double> recent, before;
   final double recentKm, beforeKm;
@@ -176,14 +176,17 @@ class CostTrend {
   double? get beforePerKm => beforeKm < 100 ? null : beforeTotal / beforeKm;
 }
 
-/// Uses monthly periods so the two years line up with today.
+/// Uses full months: the current one is left out until its last day, or it
+/// would be set against a whole month and make the last year look cheap.
 CostTrend costTrend(List<CostPeriod> monthly, DateTime now) {
-  final recentStart = DateTime(now.year - 1, now.month + 1);
-  final beforeStart = DateTime(now.year - 2, now.month + 1);
+  final lastDay = DateTime(now.year, now.month, now.day + 1).month != now.month;
+  final end = DateTime(now.year, now.month + (lastDay ? 1 : 0));
+  final recentStart = DateTime(end.year - 1, end.month);
+  final beforeStart = DateTime(end.year - 2, end.month);
   final recent = <CostCategory, double>{}, before = <CostCategory, double>{};
   var rk = 0.0, bk = 0.0;
   for (final p in monthly) {
-    if (p.start.isBefore(beforeStart)) continue;
+    if (p.start.isBefore(beforeStart) || !p.start.isBefore(end)) continue;
     final target = p.start.isBefore(recentStart) ? before : recent;
     p.cost.forEach((k, v) => target[k] = (target[k] ?? 0) + v);
     if (identical(target, recent)) {

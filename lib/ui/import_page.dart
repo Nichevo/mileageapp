@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -8,6 +9,13 @@ import '../data/repository.dart';
 import '../import/roadtrip_csv.dart';
 import '../import/sheet_csv.dart';
 import 'format.dart';
+
+/// CSV text from a file: UTF-8 (so macrons survive), without the byte order
+/// mark Excel puts at the front.
+String decodeCsvBytes(List<int> bytes) {
+  final text = utf8.decode(bytes, allowMalformed: true);
+  return text.startsWith('\uFEFF') ? text.substring(1) : text;
+}
 
 /// Pick a CSV, preview what was understood, confirm, import.
 class ImportPage extends StatefulWidget {
@@ -35,7 +43,7 @@ class _ImportPageState extends State<ImportPage> {
     if (picked == null || picked.files.isEmpty) return;
     final f = picked.files.first;
     final bytes = f.bytes ?? await File(f.path!).readAsBytes();
-    final text = String.fromCharCodes(bytes);
+    final text = decodeCsvBytes(bytes);
     setState(() {
       _fileName = f.name;
       _done = null;

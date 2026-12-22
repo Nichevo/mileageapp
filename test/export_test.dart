@@ -131,7 +131,8 @@ void main() {
 
     final zip = ZipDecoder().decodeBytes(zipFiles(all));
     expect(zip.files.length, 6);
-    expect(zip.files.first.content as List<int>, utf8.encode(all.first.text));
+    // A byte order mark first, so Excel reads macrons properly.
+    expect(zip.files.first.content as List<int>, [0xEF, 0xBB, 0xBF, ...utf8.encode(all.first.text)]);
     await db.close();
   });
 

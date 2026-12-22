@@ -112,7 +112,9 @@ object HomeWidgets {
         setTextViewText(R.id.live_km, String.format("%.1f km", km))
         setTextViewText(R.id.live_avg, if (elapsed >= 60_000L && km > 0f) String.format("%.0f km/h", km / (elapsed / 3_600_000.0)) else "–")
         setTextViewText(R.id.live_max, if (max > 0f) String.format("%.0f km/h", max) else "–")
-        val vehicle = p.getString("activeVehicleName", null)
+        // The trip's own car, which isn't always the one selected in the app.
+        val tripVehicle = p.getString("currentVehicleId", null)
+        val vehicle = if (tripVehicle == null || tripVehicle == p.getString("activeVehicleId", null)) p.getString("activeVehicleName", null) else null
         val disconnectAt = p.getLong("disconnectAt", 0L)
         if (disconnectAt > 0L) {
             val endsAt = DateFormat.getTimeFormat(ctx).format(java.util.Date(disconnectAt + TripAutoStop.graceMs(ctx)))

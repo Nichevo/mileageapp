@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app.dart';
 import '../data/database.dart';
 import '../domain/care.dart';
+import '../domain/stats.dart' show daysBetween;
 import 'format.dart';
 import 'insurance_page.dart';
 import 'service_page.dart';
@@ -27,7 +28,6 @@ List<CareAlert> careAlerts({
   bool includeOk = false,
 }) {
   final now = DateTime.now();
-  final today = DateTime(now.year, now.month, now.day);
   final driving = drivingNow(events);
   final out = <CareAlert>[];
   for (final i in items) {
@@ -38,7 +38,7 @@ List<CareAlert> careAlerts({
   }
   final p = policies.firstOrNull;
   if (p?.renewAt != null) {
-    final days = p!.renewAt!.difference(today).inDays;
+    final days = daysBetween(now, p!.renewAt!);
     final state = days < 0 ? DueState.overdue : (days <= 30 ? DueState.soon : DueState.ok);
     if (includeOk || state != DueState.ok) {
       out.add(CareAlert(Icons.shield_outlined, 'Insurance renewal', '${p.insurer} renews ${fmtDate(p.renewAt!)}${days >= 0 ? ' · in $days days' : ''}', state, p.renewAt,
@@ -46,7 +46,7 @@ List<CareAlert> careAlerts({
     }
   }
   if (checks.isNotEmpty) {
-    final days = today.difference(checks.first.at).inDays;
+    final days = daysBetween(checks.first.at, now);
     if (days > tyreCheckEveryDays) {
       out.add(CareAlert(Icons.tire_repair, 'Tyre pressures', 'Last checked $days days ago', DueState.soon, checks.first.at.add(const Duration(days: tyreCheckEveryDays)),
           (_) => const TyresPage()));

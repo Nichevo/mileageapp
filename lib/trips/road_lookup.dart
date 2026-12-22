@@ -101,26 +101,30 @@ class RoadLookup {
   /// Looks up recent finished trips that don't have road stats yet. Quiet:
   /// failures are left for next time (or the trip page).
   static bool _busy = false;
-  static Future<void> analyseRecent(Repository repo, String vehicleId, {int max = 3}) async {
+  static final _tooShort = <String>{};
+  static Future<void> analyseRecent(Repository repo, {int max = 3, http.Client? client}) async {
     if (_busy) return;
     _busy = true;
     try {
-      await _analyseRecent(repo, vehicleId, max);
+      await _analyseRecent(repo, max, client);
     } catch (_) {
     } finally {
       _busy = false;
     }
   }
 
-  static Future<void> _analyseRecent(Repository repo, String vehicleId, int max) async {
+  static Future<void> _analyseRecent(Repository repo, int max, http.Client? client) async {
     final since = DateTime.now().subtract(const Duration(days: 14));
     final trips = (await repo.db.select(repo.db.trips).get())
-        .where((t) => t.vehicleId == vehicleId && t.status == 'done' && t.startAt.isAfter(since) && stored(t.statsJson) == null)
+        .where((t) => t.status == 'done' && t.startAt.isAfter(since) && stored(t.statsJson) == null && !_tooShort.contains(t.id))
         .toList()
       ..sort((a, b) => b.startAt.compareTo(a.startAt));
-    for (final t in trips.take(max)) {
+    var done = 0;
+    for (final t in trips) {
+      if (done == max) return;
       try {
-        await analyse(repo, t.id);
+        // A trip too short to look up doesn't use up a turn, now or next time.
+        await analyse(repo, t.id, client: client) == null ? _tooShort.add(t.id) : done++;
       } catch (_) {
         return; // offline or the service is busy; try again later
       }

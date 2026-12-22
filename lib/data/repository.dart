@@ -15,12 +15,12 @@ const _uuid = Uuid();
 String newId() => _uuid.v4();
 
 class ImportSummary {
-  int fuelAdded = 0, fuelUpdated = 0, expensesAdded = 0, tripsAdded = 0, tyreSetsAdded = 0;
+  int fuelAdded = 0, fuelUpdated = 0, fuelKept = 0, expensesAdded = 0, tripsAdded = 0, tyreSetsAdded = 0;
   final List<String> warnings = [];
   String? vehicleId;
   @override
   String toString() =>
-      '$fuelAdded fills added, $fuelUpdated updated, $expensesAdded expenses, $tripsAdded trips, $tyreSetsAdded tyre sets'
+      '$fuelAdded fills added, $fuelUpdated updated, ${fuelKept == 0 ? '' : '$fuelKept already in the app, '}$expensesAdded expenses, $tripsAdded trips, $tyreSetsAdded tyre sets'
       '${warnings.isEmpty ? '' : ', ${warnings.length} warnings'}';
 }
 
@@ -45,6 +45,24 @@ class Repository {
     await db.into(db.vehicles).insert(VehiclesCompanion.insert(id: id, name: name));
     return (await vehicle(id))!;
   }
+
+  /// The vehicle to open on: the one selected if it's still in use, else
+  /// one of your own that is.
+  Future<Vehicle> startVehicle(String? selected) async {
+    final live = await liveVehicles();
+    return live.where((v) => v.id == selected).firstOrNull ?? live.where((v) => v.ownership == 'own').firstOrNull ?? live.firstOrNull ?? await ensureVehicle();
+  }
+
+  /// Whether nothing at all has been recorded against a vehicle.
+  Future<bool> isUnused(String vehicleId) async {
+    for (final table in ['energy_events', 'expenses', 'trips', 'service_items', 'insurance_policies', 'tyre_sets', 'tyre_checks', 'attachments', 'vehicle_values', 'car_notes']) {
+      final r = await db.customSelect('SELECT 1 FROM $table WHERE vehicle_id = ? LIMIT 1', variables: [Variable.withString(vehicleId)]).get();
+      if (r.isNotEmpty) return false;
+    }
+    return true;
+  }
+
+  Future<void> deleteVehicle(String id) => (db.delete(db.vehicles)..where((v) => v.id.equals(id))).go();
 
   Future<void> saveVehicle(VehiclesCompanion v) => db.into(db.vehicles).insertOnConflictUpdate(v);
 
@@ -110,7 +128,7 @@ class Repository {
 
   Future<Station> stationByName(String name, {double? lat, double? lon}) async {
     final n = name.trim();
-    final found = await (db.select(db.stations)..where((s) => s.name.equals(n))).getSingleOrNull();
+    final found = await (db.select(db.stations)..where((s) => s.name.equals(n))..limit(1)).getSingleOrNull();
     if (found != null) return found;
     final id = newId();
     await db.into(db.stations).insert(StationsCompanion.insert(
@@ -212,13 +230,16 @@ class Repository {
   /// Costs Sharetank fill-ups again at their locked prices, after a
   /// purchase is added, changed or removed. Fills not fully covered by
   /// purchases, or with litres paid at an unknown pump price, are left alone.
-  Future<int> recostSharetank() async {
+  /// With [after], only fills since then change (an earlier one was edited or
+  /// deleted); [except] is the one just saved, which keeps the cost you gave it.
+  Future<int> recostSharetank({DateTime? after, String? except}) async {
     final credits = await db.select(db.fuelCredits).get();
     final fills = await _sharetankFills();
     var n = 0;
     for (final type in {for (final f in fills) f.fuelType}) {
       final l = ledger(credits, fills, fuelType: type);
       for (final f in fills.where((f) => f.fuelType == type)) {
+        if (f.id == except || (after != null && f.at.isBefore(after))) continue;
         final locked = l.drawCost[f.id];
         if (locked == null || (l.drawShort[f.id] ?? 0) > 0) continue;
         final rest = f.quantity - f.sharetankLitres!;
@@ -441,6 +462,8 @@ class Repository {
   Future<void> deleteTrip(String id) => db.transaction(() async {
         await (db.delete(db.tripPoints)..where((p) => p.tripId.equals(id))).go();
         await (db.delete(db.tripStops)..where((s) => s.tripId.equals(id))).go();
+        // Tolls and parking were still paid, so they stay as expenses.
+        await (db.update(db.expenses)..where((e) => e.tripId.equals(id))).write(const ExpensesCompanion(tripId: Value(null)));
         await (db.delete(db.trips)..where((t) => t.id.equals(id))).go();
       });
 
@@ -463,24 +486,25 @@ class Repository {
     return out;
   }
 
-  /// First and last GPS point of every recorded trip of a vehicle.
+  /// Recordings the app thinks are still going.
+  Future<List<Trip>> recordingTrips() => (db.select(db.trips)..where((t) => t.status.equals('recording'))).get();
+
+  /// First and last GPS point (by time) of every recorded trip of a vehicle.
   Future<Map<String, ({({double lat, double lon}) from, ({double lat, double lon}) to})>> allTripEnds(String? vehicleId) async {
-    final rows = await db.customSelect(
-      'SELECT p.trip_id AS id, MIN(p.seq) AS first, MAX(p.seq) AS last FROM trip_points p '
-      'JOIN trips t ON t.id = p.trip_id ${vehicleId == null ? '' : 'WHERE t.vehicle_id = ? '}GROUP BY p.trip_id',
-      variables: [if (vehicleId != null) Variable.withString(vehicleId)],
-      readsFrom: {db.tripPoints, db.trips},
-    ).get();
-    if (rows.isEmpty) return {};
-    final seqs = [for (final r in rows) ...[r.read<int>('first'), r.read<int>('last')]];
-    final pts = {for (final p in await (db.select(db.tripPoints)..where((p) => p.seq.isIn(seqs))).get()) p.seq: p};
+    // SQLite takes the other columns from the row that MIN or MAX picked.
+    Future<Map<String, ({double lat, double lon})>> ends(String pick) async => {
+          for (final r in await db.customSelect(
+            'SELECT p.trip_id AS id, p.lat AS lat, p.lon AS lon, $pick(p.at) AS picked FROM trip_points p '
+            'JOIN trips t ON t.id = p.trip_id ${vehicleId == null ? '' : 'WHERE t.vehicle_id = ? '}GROUP BY p.trip_id',
+            variables: [if (vehicleId != null) Variable.withString(vehicleId)],
+            readsFrom: {db.tripPoints, db.trips},
+          ).get())
+            r.read<String>('id'): (lat: r.read<double>('lat'), lon: r.read<double>('lon')),
+        };
+    final first = await ends('MIN'), last = await ends('MAX');
     return {
-      for (final r in rows)
-        if (pts[r.read<int>('first')] != null && pts[r.read<int>('last')] != null)
-          r.read<String>('id'): (
-            from: (lat: pts[r.read<int>('first')]!.lat, lon: pts[r.read<int>('first')]!.lon),
-            to: (lat: pts[r.read<int>('last')]!.lat, lon: pts[r.read<int>('last')]!.lon),
-          ),
+      for (final e in first.entries)
+        if (last[e.key] != null) e.key: (from: e.value, to: last[e.key]!),
     };
   }
 
@@ -571,6 +595,12 @@ class Repository {
 
   Future<void> markSyncFailed(int seq, String error) => (db.update(db.syncQueue)..where((s) => s.seq.equals(seq)))
       .write(SyncQueueCompanion(attempts: const Value(1), lastError: Value(error)));
+
+  /// Replaces a finished queue item with a follow-up one. Returns its number.
+  Future<int> swapSync(int seq, String table, String rowId) => db.transaction(() async {
+        await markSynced(seq);
+        return db.into(db.syncQueue).insert(SyncQueueCompanion.insert(targetTable: table, rowId: rowId, action: 'upsert'));
+      });
 
   Future<void> enqueueAll(String vehicleId) async {
     final all = await events(vehicleId);
@@ -672,7 +702,8 @@ class Repository {
 
       for (final ts in export.tyreSets) {
         final existing = await (db.select(db.tyreSets)
-              ..where((e) => e.vehicleId.equals(v.id) & e.name.equals(ts.name)))
+              ..where((e) => e.vehicleId.equals(v.id) & e.name.equals(ts.name))
+              ..limit(1))
             .getSingleOrNull();
         if (existing != null) continue;
         await db.into(db.tyreSets).insert(TyreSetsCompanion.insert(
@@ -694,11 +725,29 @@ class Repository {
       ..warnings.addAll(result.warnings)
       ..vehicleId = vehicleId;
     await db.transaction(() async {
+      final known = await events(vehicleId);
+      bool same(EnergyEvent e, SheetFill f) =>
+          (e.odometerKm - f.odometerKm).abs() < 1 && e.at.year == f.at.year && e.at.month == f.at.month && e.at.day == f.at.day;
+      // Match on what the fill-up is first. Row numbers shift when rows are
+      // added or sorted, so they only help find a row edited in the sheet.
+      final matched = <SheetFill, EnergyEvent>{};
+      final taken = <String>{};
+      for (final f in result.fills) {
+        final e = known.where((e) => !taken.contains(e.id) && same(e, f)).firstOrNull;
+        if (e == null) continue;
+        matched[f] = e;
+        taken.add(e.id);
+      }
       for (final f in result.fills) {
         final ref = 'sheet:${f.rowNumber}';
-        final existing = await (db.select(db.energyEvents)
-              ..where((e) => e.sourceRef.equals(ref) & e.vehicleId.equals(vehicleId)))
-            .getSingleOrNull();
+        final existing = matched[f] ?? known.where((e) => e.sourceRef == ref && !taken.contains(e.id)).firstOrNull;
+        if (existing != null) taken.add(existing.id);
+        // Entered in the app (and perhaps synced to the sheet), or imported
+        // from the old app with more detail: keep it as it is.
+        if (existing != null && existing.source != 'sheet_import') {
+          summary.fuelKept++;
+          continue;
+        }
         final stationName = stationNameFromSheet(f.location);
         final station = f.location == null ? null : await stationByName(stationName);
         final split = splitSheetComment(f.comments);
@@ -711,7 +760,7 @@ class Repository {
           tripKm: Value(f.tripKm),
           quantity: Value(f.litres),
           cost: Value(f.cost),
-          isFull: const Value(true),
+          isFull: Value(existing?.isFull ?? true),
           stationId: Value(station?.id),
           stationName: Value(station?.name),
           paymentNote: Value(split.payment),

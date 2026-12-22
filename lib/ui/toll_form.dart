@@ -22,7 +22,8 @@ Future<void> openTollPayment(BuildContext context) async {
 
 IconData tollParkingIcon(String kind) => kind == 'toll' ? Icons.toll_outlined : Icons.local_parking;
 
-/// Add or edit a toll or parking charge, optionally tied to a trip.
+/// Add or edit a toll or parking charge, optionally tied to a trip. Goes to
+/// [vehicleId] (the trip's), or the current vehicle.
 Future<void> editTollParking(
   BuildContext context, {
   Expense? existing,
@@ -30,10 +31,11 @@ Future<void> editTollParking(
   String? tripId,
   DateTime? at,
   String? place,
+  String? vehicleId,
 }) async {
   final scope = AppScope.of(context);
   final repo = scope.repo;
-  final vid = existing?.vehicleId ?? scope.settings.activeVehicleId!;
+  final vid = existing?.vehicleId ?? vehicleId ?? scope.settings.activeVehicleId!;
   var k = existing?.kind ?? kind;
   var when = existing?.at ?? at ?? DateTime.now();
   // Tolls cost the same each time, so start from the last one.

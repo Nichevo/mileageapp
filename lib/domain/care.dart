@@ -44,7 +44,7 @@ class DueInfo {
   final DueState state;
   const DueInfo({this.dueAt, this.dueKm, this.expectedAt, this.kmLeft, required this.state});
 
-  int? daysLeft(DateTime now) => expectedAt?.difference(DateTime(now.year, now.month, now.day)).inDays;
+  int? daysLeft(DateTime now) => expectedAt == null ? null : daysBetween(now, expectedAt!);
 }
 
 DateTime addMonths(DateTime d, int months) {
@@ -80,7 +80,7 @@ DueInfo dueFor({
 
   final today = DateTime(now.year, now.month, now.day);
   final overdue = (dueAt != null && !dueAt.isAfter(today)) || (kmLeft != null && kmLeft <= 0);
-  final soon = (expectedAt != null && expectedAt.difference(today).inDays <= soonDays) || (kmLeft != null && kmLeft <= soonKm);
+  final soon = (expectedAt != null && daysBetween(now, expectedAt) <= soonDays) || (kmLeft != null && kmLeft <= soonKm);
   return DueInfo(
     dueAt: dueAt,
     dueKm: dueKm,

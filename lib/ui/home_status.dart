@@ -13,6 +13,7 @@ import 'package:flutter/services.dart';
 
 import '../domain/care.dart';
 import '../domain/places.dart';
+import '../domain/stats.dart' show daysBetween;
 import '../domain/trip_stats.dart';
 import '../trips/recorder.dart';
 import 'format.dart';
@@ -54,7 +55,7 @@ class KeyDatesCard extends StatelessWidget {
               final d = dueOf(i, driving);
               final at = d.dueAt ?? d.expectedAt;
               if (at == null) return (value: 'Not recorded', sub: 'Tap to add when it was last done', state: DueState.unknown);
-              final days = DateTime(at.year, at.month, at.day).difference(DateTime(today.year, today.month, today.day)).inDays;
+              final days = daysBetween(today, at);
               return (value: fmtDate(at), sub: days < 0 ? '${-days} days overdue' : (days == 0 ? 'Today' : 'in $days days'), state: d.state);
             }
 
@@ -67,7 +68,7 @@ class KeyDatesCard extends StatelessWidget {
                   'Insurance',
                   Icons.shield_outlined,
                   () {
-                    final days = p!.renewAt!.difference(today).inDays;
+                    final days = daysBetween(today, p!.renewAt!);
                     return (
                       value: fmtDate(p.renewAt!),
                       sub: days < 0 ? 'renewal passed' : 'renews in $days days',
@@ -143,8 +144,7 @@ class TyreHomeCard extends StatelessWidget {
               ),
             );
           }
-          final today = DateTime.now();
-          final days = DateTime(today.year, today.month, today.day).difference(DateTime(c.at.year, c.at.month, c.at.day)).inDays;
+          final days = daysBetween(c.at, DateTime.now());
           final found = foundOf(c), left = leftOf(c);
           final rec = [set?.recommendedFrontKpa, set?.recommendedFrontKpa, set?.recommendedRearKpa, set?.recommendedRearKpa];
           Widget wheel(int i, String label) {
@@ -224,8 +224,9 @@ class LiveTripCard extends StatefulWidget {
 }
 
 class _LiveTripCardState extends State<LiveTripCard> {
-  String? _id;
-  List<GpsSample> _live = const [];
+  final _trip = LiveTrip();
+  String? get _id => _trip.id;
+  List<GpsSample> get _live => _trip.samples;
   Timer? _timer;
   bool _busy = false;
 
@@ -244,14 +245,8 @@ class _LiveTripCardState extends State<LiveTripCard> {
   }
 
   Future<void> _poll() async {
-    final id = await TripRecorder.currentTripId();
-    final live = id == null ? const <GpsSample>[] : await TripRecorder.liveSamples(id);
-    if (mounted) {
-      setState(() {
-        _id = id;
-        _live = live;
-      });
-    }
+    // While recording, the clock moves even when the car doesn't.
+    if ((await _trip.poll() || _id != null) && mounted) setState(() {});
   }
 
   Future<void> _stop() async {

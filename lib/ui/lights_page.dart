@@ -68,6 +68,13 @@ class _LightsPageState extends State<LightsPage> {
   LightSort _sort = LightSort.timeLost;
   LightSpot? _picked;
   final _map = MapController();
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -104,6 +111,9 @@ class _LightsPageState extends State<LightsPage> {
                   final stops = spots.fold(0, (a, s) => a + s.stops);
                   final waitS = spots.fold(0, (a, s) => a + s.totalWaitS);
                   return ListView(
+                    controller: _scroll,
+                    // Keeps the map alive while it's scrolled off the top.
+                    cacheExtent: 6000,
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                     children: [
                       Text(
@@ -166,6 +176,8 @@ class _LightsPageState extends State<LightsPage> {
       subtitle: Text(parts.join(' · ')),
       onTap: () {
         setState(() => _picked = s);
+        // The map is at the top of the page, often out of sight by now.
+        _scroll.animateTo(0, duration: const Duration(milliseconds: 300), curve: Curves.easeOut);
         _map.move(LatLng(s.lat, s.lon), 17);
       },
     );

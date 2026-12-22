@@ -39,6 +39,7 @@ class _VehiclePageState extends State<VehiclePage> {
   CarDetails? _found;
   bool _looking = false;
   bool _datesApplied = false;
+  bool _datesOnSave = false; // a new vehicle has nothing to attach them to yet
   String? _error;
 
   @override
@@ -119,6 +120,7 @@ class _VehiclePageState extends State<VehiclePage> {
       notes: Value(_notes.text.trim().isEmpty ? null : _notes.text.trim()),
       createdAt: Value(_v!.createdAt),
     ));
+    if (_datesOnSave && mounted) await _storeDates();
     if (widget.isNew) await scope.settings.setActiveVehicleId(_v!.id);
     if (mounted) Navigator.of(context).pop();
   }
@@ -150,7 +152,7 @@ class _VehiclePageState extends State<VehiclePage> {
         } else if (f.contains('hybrid')) {
           _kind = 'hybrid';
         }
-        _datesApplied = false;
+        _datesApplied = _datesOnSave = false;
         if (d.make != null) _make.text = d.summaryMake;
         if (d.model != null) _model.text = d.summaryModel;
         if (d.year != null) _year.text = '${d.year}';
@@ -207,11 +209,18 @@ class _VehiclePageState extends State<VehiclePage> {
     }
   }
 
+  Future<void> _storeDates() {
+    final d = _found!;
+    return applyExpiryDates(AppScope.of(context).repo, _v!.id, wofExpiry: d.wofExpiry, regoExpiry: d.licenceExpiry, oldCar: (d.year ?? 9999) < 2000);
+  }
+
   /// Sets the WOF and rego items so they fall due on CarJam's expiry dates.
   Future<void> _applyDates() async {
-    final d = _found!;
-    final repo = AppScope.of(context).repo;
-    await applyExpiryDates(repo, _v!.id, wofExpiry: d.wofExpiry, regoExpiry: d.licenceExpiry, oldCar: (d.year ?? 9999) < 2000);
+    if (_v == null) {
+      setState(() => _datesApplied = _datesOnSave = true);
+      return;
+    }
+    await _storeDates();
     if (!mounted) return;
     setState(() => _datesApplied = true);
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('WOF and rego reminders updated')));
@@ -340,7 +349,7 @@ class _VehiclePageState extends State<VehiclePage> {
               child: TextButton.icon(
                 onPressed: _datesApplied ? null : _applyDates,
                 icon: Icon(_datesApplied ? Icons.check : Icons.event_available),
-                label: Text(_datesApplied ? 'WOF and rego reminders updated' : 'Use these dates for WOF and rego reminders'),
+                label: Text(_datesOnSave ? 'WOF and rego reminders set when you save' : _datesApplied ? 'WOF and rego reminders updated' : 'Use these dates for WOF and rego reminders'),
               ),
             ),
         ]),

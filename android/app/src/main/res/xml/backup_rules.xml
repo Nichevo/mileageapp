@@ -1,10 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 11 and below: everything in the app's private storage is backed
-     up to the user's Google account (database, preferences, JSON backups).
-     Nothing here is shared with anyone else; it only restores to the same account. -->
+<!-- Android 11 and below: the app's data is backed up to the user's own
+     Google account and only restores to that account. The database lives in
+     app_flutter, which is under the "root" domain, not "database".
+     Google stops backing up an app once it has more than 25 MB, so photos
+     and documents are left out; they're in Back up now. -->
 <full-backup-content>
+    <include domain="root" path="app_flutter/mileagelog.sqlite"/>
+    <include domain="root" path="app_flutter/mileagelog.sqlite-wal"/>
+    <include domain="root" path="app_flutter/mileagelog.sqlite-shm"/>
+    <include domain="root" path="app_flutter/mileagelog.sqlite-journal"/>
     <include domain="database" path="."/>
     <include domain="sharedpref" path="."/>
     <include domain="file" path="."/>
-    <exclude domain="file" path="flutter_assets"/>
+    <exclude domain="file" path="attachments"/>
 </full-backup-content>

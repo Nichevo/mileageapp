@@ -23,8 +23,13 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        startTripRequested = intent?.getBooleanExtra("startTrip", false) == true
-        launchAction = intent?.getStringExtra("open")
+        // Reopening from the recent apps list, or Android rebuilding the screen,
+        // hands back the old intent: a trip mustn't start again because of it.
+        val fromHistory = ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        if (savedInstanceState == null && !fromHistory) {
+            startTripRequested = intent?.getBooleanExtra("startTrip", false) == true
+            launchAction = intent?.getStringExtra("open")
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -54,7 +59,10 @@ class MainActivity : FlutterActivity() {
             val prefs = TripRecorderService.prefs(this)
             when (call.method) {
                 "tripsDir" -> result.success(TripRecorderService.tripsDir(this).absolutePath)
-                "currentTrip" -> result.success(TripRecorderService.currentTripId(this))
+                "currentTrip" -> {
+                    TripAutoStop.finishAbandoned(this)
+                    result.success(TripRecorderService.currentTripId(this))
+                }
                 "startTrip" -> {
                     try {
                         TripRecorderService.start(this, "manual", call.argument<String>("tripId"))

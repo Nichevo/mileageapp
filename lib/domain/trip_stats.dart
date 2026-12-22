@@ -228,7 +228,20 @@ TripStats computeTripStats(List<GpsSample> raw) {
     // Ignore jumps that imply an impossible speed (GPS glitch).
     if (segKm / hours > 250) continue;
 
-    if (kmh < stillKmh) {
+    final hidden = kmh < stillKmh ? null : _hiddenStop(a, b, dt, segKm, kmh, stillAlready: stillSince != null);
+    if (hidden != null) {
+      // Some phones send nothing while the car stands still, so the stop
+      // only shows as a silence too long for the distance covered.
+      stillSince ??= a.at.add(hidden.before);
+      stillAt ??= hidden.nearStart ? a : b;
+      closeStill(b.at.subtract(hidden.after));
+      final rolling = hidden.before + hidden.after;
+      stopped += dt - rolling;
+      moving += rolling;
+      distance += segKm;
+      bandKm[SpeedBand.urban] = (bandKm[SpeedBand.urban] ?? 0) + segKm;
+      bandTime[SpeedBand.urban] = (bandTime[SpeedBand.urban] ?? Duration.zero) + rolling;
+    } else if (kmh < stillKmh) {
       stopped += dt;
       if (stillSince == null) {
         stillSince = a.at;
@@ -283,6 +296,21 @@ TripStats computeTripStats(List<GpsSample> raw) {
     harshBrakes: brakes,
     harshAccels: accels,
   );
+}
+
+/// Whether the car must have stood still between [a] and [b]: how long it
+/// rolled before and after, or null when it simply drove.
+({Duration before, Duration after, bool nearStart})? _hiddenStop(GpsSample a, GpsSample b, Duration dt, double segKm, double kmh, {required bool stillAlready}) {
+  if (dt < const Duration(seconds: 12) || b.speedMps == null || a.speedMps == null) return null;
+  // Rolling at the average of the two speeds, and no slower than a crawl.
+  final startKmh = a.speedMps! * 3.6;
+  final rollS = segKm / math.max((startKmh + kmh) / 2, 15) * 3600;
+  final dtS = dt.inMilliseconds / 1000;
+  if (dtS - rollS < 8 || rollS > dtS / 2) return null;
+  // Already stopped: it only pulled away. Otherwise the slower end is nearer the stop.
+  final share = stillAlready || startKmh + kmh <= 0 ? 0.0 : startKmh / (startKmh + kmh);
+  final before = Duration(milliseconds: (rollS * share * 1000).round());
+  return (before: before, after: Duration(milliseconds: (rollS * 1000).round()) - before, nearStart: startKmh <= kmh);
 }
 
 /// Straight distance along all samples, used for the live readout.

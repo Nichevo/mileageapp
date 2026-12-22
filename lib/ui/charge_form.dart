@@ -29,7 +29,8 @@ class _ChargeFormState extends State<ChargeForm> {
   String _place = 'home';
   bool _costEdited = false;
   Vehicle? _vehicle;
-  EnergyEvent? _previous;
+  /// The vehicle's other charges, lowest odometer first.
+  List<EnergyEvent> _others = const [];
   bool _saving = false;
 
   @override
@@ -51,17 +52,19 @@ class _ChargeFormState extends State<ChargeForm> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
+  /// An edited charge stays with its own vehicle, whichever is selected.
+  String get _vehicleId => widget.existing?.vehicleId ?? AppScope.of(context).settings.activeVehicleId!;
+
   static String _trim(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toString();
 
   Future<void> _load() async {
     final scope = AppScope.of(context);
-    final vid = scope.settings.activeVehicleId!;
-    final v = await scope.repo.vehicle(vid);
-    final prev = await scope.repo.latestEvent(vid, kind: 'charge');
+    final v = await scope.repo.vehicle(_vehicleId);
+    final others = [for (final e in await scope.repo.events(_vehicleId, kind: 'charge')) if (e.id != widget.existing?.id) e];
     if (!mounted) return;
     setState(() {
       _vehicle = v;
-      _previous = prev;
+      _others = others;
     });
   }
 
@@ -79,13 +82,23 @@ class _ChargeFormState extends State<ChargeForm> {
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
-    final scope = AppScope.of(context);
-    final vid = scope.settings.activeVehicleId!;
+    try {
+      await _store();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Couldn\'t save: $e')));
+      return;
+    }
+    if (mounted) Navigator.of(context).pop(true);
+  }
+
+  Future<void> _store() async {
     final station = _station.text.trim();
-    await scope.repo.upsertEvent(
+    await AppScope.of(context).repo.upsertEvent(
       EnergyEventsCompanion(
         id: Value(widget.existing?.id ?? newId()),
-        vehicleId: Value(vid),
+        vehicleId: Value(_vehicleId),
         kind: const Value('charge'),
         at: Value(_at),
         odometerKm: Value(_num(_odo)!),
@@ -102,7 +115,6 @@ class _ChargeFormState extends State<ChargeForm> {
       ),
       enqueue: false, // the Google Sheet only takes fuel fill-ups
     );
-    if (mounted) Navigator.of(context).pop(true);
   }
 
   Future<void> _delete() async {
@@ -127,8 +139,9 @@ class _ChargeFormState extends State<ChargeForm> {
     final settings = AppScope.of(context).settings;
     final kwh = _kwhValue;
     final cost = _num(_cost);
-    final prev = _previous;
     final odo = _num(_odo);
+    // The last charge before this one's date.
+    final prev = _others.where((e) => !e.at.isAfter(_at)).lastOrNull;
     final km = prev != null && odo != null && odo > prev.odometerKm ? odo - prev.odometerKm : null;
     return Scaffold(
       appBar: AppBar(

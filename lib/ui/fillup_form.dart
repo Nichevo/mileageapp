@@ -31,6 +31,8 @@ class _FillUpFormState extends State<FillUpForm> {
   final _cost = TextEditingController();
   final _notes = TextEditingController();
   final _stationCtl = TextEditingController();
+  final _stationFocus = FocusNode();
+  bool _stationTyped = false;
   final _shareL = TextEditingController();
   final _pump = TextEditingController();
   ShareLedger? _ledger;
@@ -39,7 +41,8 @@ class _FillUpFormState extends State<FillUpForm> {
   bool _full = true;
   String? _fuelType;
   String? _payment;
-  EnergyEvent? _previous;
+  /// The vehicle's other fill-ups, lowest odometer first.
+  List<EnergyEvent> _others = const [];
   Position? _fix;
   bool _locating = false;
   bool _saving = false;
@@ -67,16 +70,18 @@ class _FillUpFormState extends State<FillUpForm> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
+  /// An edited fill-up stays with its own vehicle, whichever is selected.
+  String get _vehicleId => widget.existing?.vehicleId ?? AppScope.of(context).settings.activeVehicleId!;
+
   static String _trim(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toString();
 
   Future<void> _load() async {
     final scope = AppScope.of(context);
-    final vid = scope.settings.activeVehicleId!;
-    final prev = await scope.repo.latestEvent(vid);
+    final others = [for (final e in await scope.repo.events(_vehicleId)) if (e.id != widget.existing?.id) e];
     final stations = await scope.repo.watchStations().first;
     if (!mounted) return;
     setState(() {
-      _previous = prev;
+      _others = others;
       _stations = stations;
       if (widget.existing == null) {
         _fuelType ??= scope.settings.lastFuelType;
@@ -133,7 +138,8 @@ class _FillUpFormState extends State<FillUpForm> {
     if (c != null) _cost.text = c.cost.toStringAsFixed(2);
   }
 
-  Future<void> _locate() async {
+  /// [asked]: the GPS button was tapped, so the match replaces what's typed.
+  Future<void> _locate({bool asked = false}) async {
     setState(() => _locating = true);
     try {
       var perm = await Geolocator.checkPermission();
@@ -155,7 +161,7 @@ class _FillUpFormState extends State<FillUpForm> {
           best = s;
         }
       }
-      if (best != null && mounted) setState(() => _stationCtl.text = best!.name);
+      if (best != null && mounted && (asked || !_stationTyped)) setState(() => _stationCtl.text = best!.name);
     } catch (_) {
       // No fix: carry on without it.
     } finally {
@@ -170,18 +176,60 @@ class _FillUpFormState extends State<FillUpForm> {
   double? get _tripKm {
     final o = _odoValue;
     if (o == null) return null;
-    final prev = _previous;
-    if (prev == null || (widget.existing != null && prev.id == widget.existing!.id)) return null;
-    final d = o - prev.odometerKm;
-    return d > 0 ? d : null;
+    final prev = _others.where((e) => e.odometerKm < o).lastOrNull;
+    return prev == null ? null : o - prev.odometerKm;
+  }
+
+  /// The last reading on or before this fill-up's date.
+  EnergyEvent? get _last => _others.where((e) => !e.at.isAfter(_at)).lastOrNull;
+
+  /// What looks wrong with the odometer, to check before saving.
+  String? get _odoDoubt {
+    final o = _odoValue!;
+    final last = _last;
+    if (last != null && o < last.odometerKm) return 'It\'s lower than the ${fmtKm(last.odometerKm)} km on ${fmtDate(last.at)}.';
+    final next = _others.where((e) => e.at.isAfter(_at) && e.odometerKm < o).firstOrNull;
+    if (next != null) return 'It\'s higher than the ${fmtKm(next.odometerKm)} km on ${fmtDate(next.at)}, which is later.';
+    final trip = _tripKm;
+    if (trip != null && trip > 1500) return 'That\'s ${fmtKm(trip)} km since the last fill-up.';
+    return null;
   }
 
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
+    final old = widget.existing;
+    // Only doubt an odometer reading that's new or changed.
+    final doubt = old != null && old.odometerKm == _odoValue && old.at == _at ? null : _odoDoubt;
+    if (doubt != null) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text('Is ${fmtKm(_odoValue!)} km right?'),
+          content: Text(doubt),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Change it')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Save anyway')),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
     setState(() => _saving = true);
+    try {
+      await _store();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Couldn\'t save: $e')));
+      return;
+    }
+    if (mounted) Navigator.of(context).pop(true);
+  }
+
+  Future<void> _store() async {
     final scope = AppScope.of(context);
     final repo = scope.repo;
-    final vid = scope.settings.activeVehicleId!;
+    final vid = _vehicleId;
     final stationName = _stationCtl.text.trim();
     Station? station;
     if (stationName.isNotEmpty) {
@@ -211,10 +259,15 @@ class _FillUpFormState extends State<FillUpForm> {
       sourceRef: Value(widget.existing?.sourceRef),
       updatedAt: Value(DateTime.now()),
     ));
-    await scope.settings.setLastStation(stationName.isEmpty ? null : stationName);
-    await scope.settings.setLastFuelType(_fuelType);
-    if (!mounted) return;
-    Navigator.of(context).pop(true);
+    final old = widget.existing;
+    if (old == null) {
+      await scope.settings.setLastStation(stationName.isEmpty ? null : stationName);
+      await scope.settings.setLastFuelType(_fuelType);
+    }
+    // Later Sharetank fill-ups draw on what this one left.
+    if (_isShare || (old?.sharetankLitres ?? 0) > 0) {
+      await repo.recostSharetank(after: old != null && old.at.isBefore(_at) ? old.at : _at, except: id);
+    }
   }
 
   Future<void> _delete() async {
@@ -229,7 +282,9 @@ class _FillUpFormState extends State<FillUpForm> {
       ),
     );
     if (ok != true || !mounted) return;
-    await AppScope.of(context).repo.deleteEvent(widget.existing!.id);
+    final repo = AppScope.of(context).repo;
+    await repo.deleteEvent(widget.existing!.id);
+    if ((widget.existing!.sharetankLitres ?? 0) > 0) await repo.recostSharetank(after: widget.existing!.at);
     if (mounted) Navigator.of(context).pop(true);
   }
 
@@ -239,7 +294,7 @@ class _FillUpFormState extends State<FillUpForm> {
     final price = (litres != null && litres > 0 && cost != null) ? cost / litres : null;
     final trip = _tripKm;
     final per100 = (trip != null && litres != null && _full) ? litres / trip * 100 : null;
-    final prev = _previous;
+    final last = _last;
 
     return Scaffold(
       appBar: AppBar(
@@ -272,16 +327,14 @@ class _FillUpFormState extends State<FillUpForm> {
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(
                 labelText: 'Odometer (km)',
-                helperText: prev == null
+                helperText: last == null
                     ? null
-                    : 'Last: ${fmtKm(prev.odometerKm)} km${trip == null ? '' : ' · trip ${fmtKm1(trip)} km'}',
+                    : 'Last: ${fmtKm(last.odometerKm)} km${trip == null || _odoValue! <= last.odometerKm ? '' : ' · trip ${fmtKm1(trip)} km'}',
                 border: const OutlineInputBorder(),
               ),
               validator: (v) {
                 final n = double.tryParse((v ?? '').replaceAll(',', ''));
                 if (n == null || n <= 0) return 'Enter the odometer reading';
-                if (prev != null && widget.existing == null && n < prev.odometerKm) return 'Lower than the last reading (${fmtKm(prev.odometerKm)})';
-                if (prev != null && widget.existing == null && n - prev.odometerKm > 1500) return 'More than 1,500 km since last fill, is that right?';
                 return null;
               },
               onChanged: (_) => setState(() {}),
@@ -334,20 +387,21 @@ class _FillUpFormState extends State<FillUpForm> {
             Row(children: [
               Expanded(
                 child: Autocomplete<String>(
-                  initialValue: TextEditingValue(text: _stationCtl.text),
+                  textEditingController: _stationCtl,
+                  focusNode: _stationFocus,
                   optionsBuilder: (v) => _stations.map((s) => s.name).where((n) => n.toLowerCase().contains(v.text.toLowerCase())),
-                  onSelected: (v) => _stationCtl.text = v,
+                  onSelected: (_) => _stationTyped = true,
                   fieldViewBuilder: (context, ctl, focus, onSubmit) {
-                    ctl.addListener(() => _stationCtl.text = ctl.text);
                     return TextField(
                       controller: ctl,
                       focusNode: focus,
+                      onChanged: (_) => _stationTyped = true,
                       decoration: InputDecoration(
                         labelText: 'Station',
                         border: const OutlineInputBorder(),
                         suffixIcon: _locating
                             ? const Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)))
-                            : IconButton(icon: Icon(_fix == null ? Icons.gps_not_fixed : Icons.gps_fixed), onPressed: _locate, tooltip: 'Use GPS'),
+                            : IconButton(icon: Icon(_fix == null ? Icons.gps_not_fixed : Icons.gps_fixed), onPressed: () => _locate(asked: true), tooltip: 'Use GPS'),
                       ),
                     );
                   },
@@ -467,6 +521,7 @@ class _FillUpFormState extends State<FillUpForm> {
     _cost.dispose();
     _notes.dispose();
     _stationCtl.dispose();
+    _stationFocus.dispose();
     _shareL.dispose();
     _pump.dispose();
     super.dispose();
